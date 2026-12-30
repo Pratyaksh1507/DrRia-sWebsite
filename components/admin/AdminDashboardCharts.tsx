@@ -2,29 +2,22 @@
 
 import React, { useMemo, useState } from 'react';
 import Link from 'next/link';
-
-export interface DailyMetricPoint {
-  date: string; // YYYY-MM-DD
-  label: string; // e.g. "30 Dec"
-  users: number;
-  revenue: number;
-  orders: number;
-}
-
-export interface CatalogueHealthBreakdown {
-  activeHealthy: number;
-  lowStock: number;
-  outOfStock: number;
-  inactiveDraft: number;
-  totalProducts: number;
-  activeCoupons: number;
-  totalUsers: number;
-  lowStockThreshold: number;
-}
+import type {
+  CatalogueHealthBreakdown,
+  DailyMetricPoint,
+  DashboardRangeDays,
+  PeriodComparison,
+} from '@/lib/admin-dashboard';
+import { formatPaiseINR } from '@/lib/money';
 
 interface AdminDashboardChartsProps {
+  rangeDays: DashboardRangeDays;
   dailySeries: DailyMetricPoint[];
   health: CatalogueHealthBreakdown;
+  aovPaise: number;
+  usersComparison: PeriodComparison;
+  revenueComparison: PeriodComparison;
+  ordersComparison: PeriodComparison;
 }
 
 type MetricKey = 'users' | 'revenue' | 'orders';
@@ -43,43 +36,61 @@ const METRIC_META: Record<
     label: 'Users',
     color: '#5C3D1E',
     fill: 'rgba(92, 61, 30, 0.14)',
-    emptyText: 'No new user signups in the last 30 days.',
+    emptyText: 'No new user signups in this period.',
     formatValue: (v) => `${v} ${v === 1 ? 'user' : 'users'}`,
   },
   revenue: {
     label: 'Revenue',
     color: '#C9952A',
     fill: 'rgba(201, 149, 42, 0.18)',
-    emptyText: 'No paid revenue yet in the last 30 days.',
+    emptyText: 'No paid revenue yet in this period.',
     formatValue: (v) => `₹${v.toLocaleString('en-IN')}`,
   },
   orders: {
     label: 'Orders',
     color: '#3A7D44',
     fill: 'rgba(58, 125, 68, 0.16)',
-    emptyText: 'No orders yet in the last 30 days.',
+    emptyText: 'No orders yet in this period.',
     formatValue: (v) => `${v} ${v === 1 ? 'order' : 'orders'}`,
   },
 };
 
 export default function AdminDashboardCharts({
+  rangeDays,
   dailySeries,
   health,
+  aovPaise,
+  usersComparison,
+  revenueComparison,
+  ordersComparison,
 }: AdminDashboardChartsProps) {
   const [activeMetric, setActiveMetric] = useState<MetricKey>('users');
-  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const [cumulativeUsers, setCumulativeUsers] = useState(false);
+  const [activeIdx, setActiveIdx] = useState<number | null>(null);
+  const [showTable, setShowTable] = useState(false);
 
   const meta = METRIC_META[activeMetric];
+  const comparison =
+    activeMetric === 'users'
+      ? usersComparison
+      : activeMetric === 'revenue'
+      ? revenueComparison
+      : ordersComparison;
 
   const { values, maxValue, periodTotal, hasAnyData, linePath, areaPath, coords } = useMemo(() => {
-    const vals = dailySeries.map((pt) => pt[activeMetric]);
-    const total = vals.reduce((sum, v) => sum + v, 0);
+    const vals = dailySeries.map((pt) =>
+      activeMetric === 'users' && cumulativeUsers ? pt.usersCumulative : pt[activeMetric]
+    );
+    const total =
+      activeMetric === 'users' && cumulativeUsers
+        ? vals[vals.length - 1] ?? 0
+        : vals.reduce((sum, v) => sum + v, 0);
     const maxRaw = Math.max(...vals, 0);
     const yMax = maxRaw === 0 ? 4 : Math.ceil(maxRaw * 1.15);
 
     const width = 640;
     const height = 220;
-    const padLeft = 46;
+    const padLeft = 48;
     const padRight = 14;
     const padTop = 18;
     const padBottom = 30;
@@ -111,10 +122,15 @@ export default function AdminDashboardCharts({
       areaPath: area,
       coords: points,
     };
-  }, [dailySeries, activeMetric]);
+  }, [dailySeries, activeMetric, cumulativeUsers]);
 
-  const activePoint =
-    hoveredIdx !== null && dailySeries[hoveredIdx] ? dailySeries[hoveredIdx] : null;
+  const focusedPoint =
+    activeIdx !== null && dailySeries[activeIdx]
+      ? {
+          label: dailySeries[activeIdx].label,
+          value: values[activeIdx] ?? 0,
+        }
+      : null;
 
   const yTicks = [0, 0.5, 1].map((ratio) => Math.round(maxValue * ratio));
   const xTickIndices =
@@ -150,72 +166,135 @@ export default function AdminDashboardCharts({
     },
   ];
 
+  const handleKeyDown = (e: React.KeyboardEvent, idx: number) => {
+    if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      setActiveIdx(Math.min(dailySeries.length - 1, idx + 1));
+    } else if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      setActiveIdx(Math.max(0, idx - 1));
+    }
+  };
+
   return (
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-      {/* 30-Day Interactive Trend Graph */}
+      {/* Interactive Trend Graph */}
       <section className="lg:col-span-2 bg-white border border-[#E8E0D5] rounded-xl shadow-xs overflow-hidden min-w-0">
-        <div className="px-4 sm:px-5 py-3.5 border-b border-[#E8E0D5] bg-[#FAF4EA] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-          <div>
-            <h2 className="font-serif text-lg font-bold text-[#5C3D1E]">
-              30-Day Growth &amp; Revenue
-            </h2>
-            <p className="text-[11px] text-[#6B6B6B]">
-              {activeMetric === 'revenue'
-                ? `Last 30 days total: ₹${periodTotal.toLocaleString('en-IN')}`
-                : activeMetric === 'users'
-                ? `New signups (30d): ${periodTotal} · Total registered: ${health.totalUsers}`
-                : `Orders placed (30d): ${periodTotal}`}
-            </p>
+        <div className="px-4 sm:px-5 py-3.5 border-b border-[#E8E0D5] bg-[#FAF4EA] flex flex-col gap-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div>
+              <h2 className="font-serif text-lg font-bold text-[#5C3D1E]">
+                {rangeDays}-Day Growth &amp; Revenue
+              </h2>
+              <p className="text-[11px] text-[#6B6B6B] tabular-nums">
+                {activeMetric === 'revenue'
+                  ? `${rangeDays}d total: ₹${periodTotal.toLocaleString('en-IN')} · ${comparison.label}`
+                  : activeMetric === 'users' && cumulativeUsers
+                  ? `Cumulative registered users: ${periodTotal} · ${comparison.label}`
+                  : activeMetric === 'users'
+                  ? `New signups (${rangeDays}d): ${periodTotal} · ${comparison.label}`
+                  : `Orders placed (${rangeDays}d): ${periodTotal} · ${comparison.label}`}
+              </p>
+            </div>
+
+            {/* Range Switcher (7D / 30D / 90D) */}
+            <nav aria-label="Chart date range" className="inline-flex items-center gap-1 self-start sm:self-auto">
+              {([7, 30, 90] as DashboardRangeDays[]).map((d) => {
+                const isSelected = d === rangeDays;
+                return (
+                  <Link
+                    key={d}
+                    href={`/admin?range=${d}`}
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-semibold border transition-colors ${
+                      isSelected
+                        ? 'bg-[#C9952A] border-[#C9952A] text-[#3E2914]'
+                        : 'bg-[#FBF6EE] border-[#E8E0D5] text-[#5C3D1E] hover:bg-[#F3EBDD]'
+                    }`}
+                  >
+                    {d}D
+                  </Link>
+                );
+              })}
+            </nav>
           </div>
 
-          <div
-            role="tablist"
-            aria-label="Chart metric"
-            className="inline-flex items-center gap-1 p-1 rounded-lg bg-[#FBF6EE] border border-[#E8E0D5] self-start sm:self-auto"
-          >
-            {(['users', 'revenue', 'orders'] as MetricKey[]).map((key) => {
-              const selected = activeMetric === key;
-              return (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div
+              role="tablist"
+              aria-label="Chart metric"
+              className="inline-flex items-center gap-1 p-1 rounded-lg bg-[#FBF6EE] border border-[#E8E0D5]"
+            >
+              {(['users', 'revenue', 'orders'] as MetricKey[]).map((key) => {
+                const selected = activeMetric === key;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    role="tab"
+                    aria-selected={selected}
+                    onClick={() => {
+                      setActiveMetric(key);
+                      setActiveIdx(null);
+                    }}
+                    className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors min-h-[34px] ${
+                      selected
+                        ? 'bg-[#5C3D1E] text-[#FBF6EE] shadow-2xs'
+                        : 'text-[#5C3D1E] hover:bg-[#F3EBDD]'
+                    }`}
+                  >
+                    {METRIC_META[key].label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center gap-2">
+              {activeMetric === 'users' && (
                 <button
-                  key={key}
                   type="button"
-                  role="tab"
-                  aria-selected={selected}
-                  onClick={() => {
-                    setActiveMetric(key);
-                    setHoveredIdx(null);
-                  }}
-                  className={`px-3 py-1 rounded-md text-xs font-semibold transition-colors ${
-                    selected
-                      ? 'bg-[#5C3D1E] text-[#FBF6EE] shadow-2xs'
-                      : 'text-[#5C3D1E] hover:bg-[#F3EBDD]'
+                  aria-pressed={cumulativeUsers}
+                  onClick={() => setCumulativeUsers((prev) => !prev)}
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-semibold border transition-colors ${
+                    cumulativeUsers
+                      ? 'bg-[#5C3D1E] border-[#5C3D1E] text-[#FBF6EE]'
+                      : 'bg-white border-[#E8E0D5] text-[#5C3D1E] hover:bg-[#F3EBDD]'
                   }`}
                 >
-                  {METRIC_META[key].label}
+                  {cumulativeUsers ? 'Cumulative' : 'Daily'}
                 </button>
-              );
-            })}
+              )}
+              <button
+                type="button"
+                aria-expanded={showTable}
+                onClick={() => setShowTable((prev) => !prev)}
+                className="px-2.5 py-1 rounded-md text-[11px] font-semibold border border-[#E8E0D5] bg-white text-[#5C3D1E] hover:bg-[#F3EBDD]"
+              >
+                {showTable ? 'Hide table' : 'View data table'}
+              </button>
+            </div>
           </div>
         </div>
 
-        <div className="p-4 sm:p-5">
+        <div className="p-4 sm:p-5 space-y-3">
           {/* Active Point Readout */}
-          <div className="min-h-[24px] flex items-center justify-between text-xs mb-2">
-            {activePoint ? (
+          <div className="min-h-[24px] flex items-center justify-between text-xs" aria-live="polite">
+            {focusedPoint ? (
               <span className="font-medium text-[#5C3D1E] tabular-nums">
-                {activePoint.label}:{' '}
+                {focusedPoint.label}:{' '}
                 <strong className="font-bold">
-                  {meta.formatValue(activePoint[activeMetric])}
+                  {meta.formatValue(focusedPoint.value)}
                 </strong>
               </span>
             ) : (
               <span className="text-[#6B6B6B]">
                 {hasAnyData
-                  ? 'Hover or tap any point to inspect daily totals.'
+                  ? 'Hover, tap, or focus any point to inspect daily totals.'
                   : meta.emptyText}
               </span>
             )}
-            <span className="text-[10px] uppercase tracking-wider text-[#6B6B6B]">IST daily</span>
+            <span className="text-[10px] uppercase tracking-wider text-[#6B6B6B] shrink-0 ml-2">
+              IST daily
+            </span>
           </div>
 
           {dailySeries.length === 0 ? (
@@ -228,16 +307,15 @@ export default function AdminDashboardCharts({
                 viewBox="0 0 640 220"
                 className="w-full h-auto block select-none"
                 role="img"
-                aria-label={`${meta.label} over the last 30 days`}
+                aria-label={`${meta.label} over the last ${rangeDays} days`}
               >
-                {/* Horizontal grid lines & Y-axis labels */}
                 {yTicks.map((tick) => {
                   const ratio = maxValue > 0 ? tick / maxValue : 0;
                   const y = 18 + 172 - ratio * 172;
                   return (
                     <g key={tick}>
                       <line
-                        x1={46}
+                        x1={48}
                         y1={y}
                         x2={626}
                         y2={y}
@@ -245,13 +323,7 @@ export default function AdminDashboardCharts({
                         strokeDasharray={tick === 0 ? undefined : '4 4'}
                         strokeWidth={1}
                       />
-                      <text
-                        x={40}
-                        y={y + 4}
-                        textAnchor="end"
-                        fill="#6B6B6B"
-                        fontSize={10}
-                      >
+                      <text x={42} y={y + 4} textAnchor="end" fill="#6B6B6B" fontSize={10}>
                         {activeMetric === 'revenue' && tick >= 1000
                           ? `₹${(tick / 1000).toFixed(tick % 1000 === 0 ? 0 : 1)}k`
                           : activeMetric === 'revenue'
@@ -262,7 +334,6 @@ export default function AdminDashboardCharts({
                   );
                 })}
 
-                {/* Area & Line */}
                 {areaPath && <path d={areaPath} fill={meta.fill} />}
                 {linePath && (
                   <path
@@ -275,12 +346,11 @@ export default function AdminDashboardCharts({
                   />
                 )}
 
-                {/* Vertical hover crosshair */}
-                {hoveredIdx !== null && coords[hoveredIdx] && (
+                {activeIdx !== null && coords[activeIdx] && (
                   <line
-                    x1={coords[hoveredIdx].x}
+                    x1={coords[activeIdx].x}
                     y1={18}
-                    x2={coords[hoveredIdx].x}
+                    x2={coords[activeIdx].x}
                     y2={190}
                     stroke={meta.color}
                     strokeOpacity={0.35}
@@ -288,38 +358,43 @@ export default function AdminDashboardCharts({
                   />
                 )}
 
-                {/* Data points & generous hit areas */}
                 {coords.map((pt, idx) => {
-                  const isHovered = hoveredIdx === idx;
-                  const showDot = isHovered || pt.value > 0 || idx === coords.length - 1;
+                  const isActive = activeIdx === idx;
+                  const showDot = isActive || pt.value > 0 || idx === coords.length - 1;
+                  const hitWidth = Math.max(6, Math.min(20, 578 / Math.max(coords.length, 1)));
                   return (
                     <g key={dailySeries[idx].date}>
                       {showDot && (
                         <circle
                           cx={pt.x}
                           cy={pt.y}
-                          r={isHovered ? 5 : 3}
+                          r={isActive ? 5 : 2.8}
                           fill={meta.color}
                           stroke="#FFFFFF"
                           strokeWidth={1.5}
                         />
                       )}
                       <rect
-                        x={Math.max(46, pt.x - 10)}
+                        x={Math.max(48, pt.x - hitWidth / 2)}
                         y={10}
-                        width={20}
+                        width={hitWidth}
                         height={186}
                         fill="transparent"
-                        className="cursor-pointer"
-                        onMouseEnter={() => setHoveredIdx(idx)}
-                        onMouseLeave={() => setHoveredIdx(null)}
-                        onClick={() => setHoveredIdx(isHovered ? null : idx)}
+                        tabIndex={0}
+                        role="button"
+                        aria-label={`${dailySeries[idx].label}: ${meta.formatValue(pt.value)}`}
+                        className="cursor-pointer focus:outline-none"
+                        onMouseEnter={() => setActiveIdx(idx)}
+                        onMouseLeave={() => setActiveIdx(null)}
+                        onFocus={() => setActiveIdx(idx)}
+                        onBlur={() => setActiveIdx(null)}
+                        onKeyDown={(e) => handleKeyDown(e, idx)}
+                        onClick={() => setActiveIdx(isActive ? null : idx)}
                       />
                     </g>
                   );
                 })}
 
-                {/* X-axis labels */}
                 {xTickIndices.map((idx) => {
                   const pt = coords[idx];
                   const item = dailySeries[idx];
@@ -327,14 +402,7 @@ export default function AdminDashboardCharts({
                   const anchor =
                     idx === 0 ? 'start' : idx === dailySeries.length - 1 ? 'end' : 'middle';
                   return (
-                    <text
-                      key={`x-${item.date}`}
-                      x={pt.x}
-                      y={210}
-                      textAnchor={anchor}
-                      fill="#6B6B6B"
-                      fontSize={10}
-                    >
+                    <text key={`x-${item.date}`} x={pt.x} y={210} textAnchor={anchor} fill="#6B6B6B" fontSize={10}>
                       {item.label}
                     </text>
                   );
@@ -343,23 +411,52 @@ export default function AdminDashboardCharts({
             </div>
           )}
 
-          {/* Screen-reader / accessible summary */}
+          {/* Optional Accessible Data Table */}
+          {showTable && dailySeries.length > 0 && (
+            <div className="max-h-56 overflow-y-auto overflow-x-auto border border-[#E8E0D5] rounded-lg">
+              <table className="w-full text-left text-xs">
+                <thead className="sticky top-0 bg-[#FAF4EA] border-b border-[#E8E0D5] text-[#5C3D1E] text-[10px] uppercase tracking-wider">
+                  <tr>
+                    <th className="py-2 px-3">Date</th>
+                    <th className="py-2 px-3">New Users</th>
+                    <th className="py-2 px-3">Total Users</th>
+                    <th className="py-2 px-3">Orders</th>
+                    <th className="py-2 px-3 text-right">Revenue</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#E8E0D5]/60 tabular-nums">
+                  {[...dailySeries].reverse().map((row) => (
+                    <tr key={`tbl-${row.date}`} className="hover:bg-[#FAF4EA]/40">
+                      <td className="py-1.5 px-3 text-[#1A1A1A]">{row.label}</td>
+                      <td className="py-1.5 px-3 text-[#5C3D1E]">{row.users}</td>
+                      <td className="py-1.5 px-3 text-[#6B6B6B]">{row.usersCumulative}</td>
+                      <td className="py-1.5 px-3 text-[#3A7D44]">{row.orders}</td>
+                      <td className="py-1.5 px-3 text-right font-semibold text-[#5C3D1E]">
+                        {formatPaiseINR(row.revenuePaise)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
           <p className="sr-only">
             {dailySeries.length > 0
-              ? `${meta.label} total over ${dailySeries.length} days is ${meta.formatValue(
+              ? `${meta.label} over ${dailySeries.length} days: ${meta.formatValue(
                   periodTotal
-                )}. Peak day value is ${meta.formatValue(Math.max(...values, 0))}.`
+                )}. Peak day: ${meta.formatValue(Math.max(...values, 0))}.`
               : 'No chart data available.'}
           </p>
         </div>
       </section>
 
-      {/* Catalogue & Necessary Items Breakdown */}
+      {/* Store Essentials Breakdown */}
       <section className="bg-white border border-[#E8E0D5] rounded-xl shadow-xs overflow-hidden flex flex-col min-w-0">
         <div className="px-4 sm:px-5 py-3.5 border-b border-[#E8E0D5] bg-[#FAF4EA]">
           <h2 className="font-serif text-lg font-bold text-[#5C3D1E]">Store Essentials</h2>
           <p className="text-[11px] text-[#6B6B6B]">
-            Live product stock health and key store totals.
+            Live stock health and key store metrics.
           </p>
         </div>
 
@@ -416,6 +513,15 @@ export default function AdminDashboardCharts({
                 {health.activeCoupons}
               </span>
             </Link>
+
+            <div className="col-span-2 rounded-lg bg-[#FDFBF7] border border-[#E8E0D5] p-3 flex items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold text-[#5C3D1E]">
+                Avg. Order Value
+              </span>
+              <span className="font-serif text-base font-bold text-[#5C3D1E] tabular-nums">
+                {aovPaise > 0 ? formatPaiseINR(aovPaise) : 'No paid orders yet'}
+              </span>
+            </div>
           </div>
         </div>
       </section>
