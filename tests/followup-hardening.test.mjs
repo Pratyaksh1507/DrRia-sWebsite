@@ -9,6 +9,7 @@ import {
 } from '../lib/razorpay.ts';
 import { INSERT_AUDIT_LOG_SQL, writeAuditLog } from '../lib/audit-insert.ts';
 import { sanitizeNext } from '../lib/auth-helpers.ts';
+import { mapDbProductToStorefront } from '../lib/products.ts';
 
 const ROOT = process.cwd();
 
@@ -176,5 +177,59 @@ describe('No Fake Ratings When reviews_count = 0', () => {
     assert.match(pdp, /product\.reviewsCount\s*>\s*0/);
     assert.match(schema, /product\.reviewsCount\s*>\s*0/);
     assert.equal(libProds.includes(': 5.0,'), false);
+  });
+});
+
+describe('Missing Manufacturer/Marketer & DB-Driven Routes', () => {
+  test('mapDbProductToStorefront returns empty strings when manufacturer_details or marketed_by are missing', () => {
+    const mapped = mapDbProductToStorefront({
+      id: 'prod-1',
+      slug: 'db-only-cream',
+      name: 'DB Only Cream',
+      category: 'skin',
+      tagline: null,
+      description: null,
+      price: 500,
+      mrp: 500,
+      stock_quantity: 10,
+      hsn_code: '3304',
+      tax_rate: 18,
+      is_active: true,
+      deleted_at: null,
+      badge: null,
+      image_url: null,
+      rating: null,
+      reviews_count: 0,
+      created_at: '2026-12-30T00:00:00Z',
+      updated_at: '2026-12-30T00:00:00Z',
+      manufacturer_details: null,
+      marketed_by: '   ',
+      mfg_lic_no: null,
+    });
+
+    assert.equal(mapped.manufacturerDetails, '');
+    assert.equal(mapped.marketedBy, '');
+    assert.equal(mapped.mfgLicNo, undefined);
+    assert.equal(mapped.rating, undefined);
+
+    const acc = fs.readFileSync(
+      path.join(ROOT, 'components/product/ProductAccordions.tsx'),
+      'utf8'
+    );
+    assert.match(acc, /product\.marketedBy\s*\|\|\s*product\.manufacturerDetails\s*\|\|\s*product\.mfgLicNo/);
+    assert.match(acc, /\{product\.marketedBy && \(/);
+    assert.match(acc, /\{product\.manufacturerDetails && \(/);
+  });
+
+  test('generateStaticParams and sitemap have no hardcoded product slug fallbacks', () => {
+    const pdp = fs.readFileSync(path.join(ROOT, 'app/products/[slug]/page.tsx'), 'utf8');
+    const sitemap = fs.readFileSync(path.join(ROOT, 'app/sitemap.ts'), 'utf8');
+
+    const paramsMatch = pdp.match(/export async function generateStaticParams\(\) \{[\s\S]*?\n\}/);
+    assert.ok(paramsMatch);
+    assert.equal(paramsMatch[0].includes('anti-pigmentation-lip-balm'), false);
+    assert.equal(paramsMatch[0].includes('spf50-sunscreen'), false);
+    assert.match(paramsMatch[0], /isSupabaseConfigured\(\)/);
+    assert.match(sitemap, /isSupabaseConfigured\(\)/);
   });
 });

@@ -1,14 +1,17 @@
 import { MetadataRoute } from 'next';
-import { getAllProducts } from '@/lib/products';
+import { getAllProducts, isSupabaseConfigured } from '@/lib/products';
 import { getSiteUrl } from '@/lib/site-url';
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const baseUrl = getSiteUrl();
   let products: Awaited<ReturnType<typeof getAllProducts>> = [];
-  try {
-    products = await getAllProducts();
-  } catch (err) {
-    console.warn('[sitemap] Could not query live products for sitemap:', err);
+  if (isSupabaseConfigured()) {
+    try {
+      const all = await getAllProducts();
+      products = all.filter((product) => product.isActive !== false);
+    } catch (err) {
+      console.warn('[sitemap] Could not query active products from database:', err);
+    }
   }
   const buildDate = '2026-11-02';
 

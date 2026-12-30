@@ -221,9 +221,9 @@ export function mapDbProductToStorefront(
     complianceNote:
       db.caution ||
       'Individual results may vary. For external use only. Do a patch test before first use.',
-    manufacturerDetails: db.manufacturer_details || 'Trassally International Pvt. Ltd.',
-    marketedBy: db.marketed_by || "Dr Ria's, 93-c Shastri Nagar, Jammu 180004",
-    mfgLicNo: db.mfg_lic_no || undefined,
+    manufacturerDetails: db.manufacturer_details?.trim() || '',
+    marketedBy: db.marketed_by?.trim() || '',
+    mfgLicNo: db.mfg_lic_no?.trim() || undefined,
     badges,
     description: db.description || '',
     inStock,

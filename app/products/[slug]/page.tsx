@@ -1,7 +1,12 @@
 import { notFound } from 'next/navigation';
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { getAllProducts, getProductBySlug, getRelatedProducts } from '@/lib/products';
+import {
+  getAllProducts,
+  getProductBySlug,
+  getRelatedProducts,
+  isSupabaseConfigured,
+} from '@/lib/products';
 import type { Product } from '@/data/products';
 import ProductGallery from '@/components/product/ProductGallery';
 import ProductActions from '@/components/product/ProductActions';
@@ -18,23 +23,18 @@ interface ProductPageProps {
 }
 
 export async function generateStaticParams() {
+  if (!isSupabaseConfigured()) {
+    return [];
+  }
   try {
     const products = await getAllProducts();
-    if (products.length > 0) {
-      return products.map((product) => ({
-        slug: product.slug,
-      }));
-    }
+    return products
+      .filter((product) => product.isActive !== false)
+      .map((product) => ({ slug: product.slug }));
   } catch (err) {
-    console.warn('[generateStaticParams] Could not fetch products during build (e.g. database paused):', err);
+    console.warn('[generateStaticParams] Could not fetch active products from database:', err);
+    return [];
   }
-  return [
-    { slug: 'anti-pigmentation-lip-balm' },
-    { slug: 'vita-c-daily-glow-face-wash' },
-    { slug: 'hair-growth-oil' },
-    { slug: 'hydroboost-face-moisturizer' },
-    { slug: 'spf50-sunscreen' },
-  ];
 }
 
 export async function generateMetadata({ params }: ProductPageProps): Promise<Metadata> {
