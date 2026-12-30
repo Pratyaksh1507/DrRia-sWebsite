@@ -4,11 +4,18 @@ import React, { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 
+export interface SystemReadinessCheck {
+  label: string;
+  status: 'ok' | 'warn' | 'pending';
+  detail: string;
+}
+
 interface AdminSecurityPanelProps {
   email: string;
   lastSignInAt: string | null;
   currentAal: string;
   verifiedTotpCount: number;
+  readinessChecks?: SystemReadinessCheck[];
 }
 
 export default function AdminSecurityPanel({
@@ -16,6 +23,7 @@ export default function AdminSecurityPanel({
   lastSignInAt,
   currentAal,
   verifiedTotpCount,
+  readinessChecks = [],
 }: AdminSecurityPanelProps) {
   const router = useRouter();
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -127,6 +135,46 @@ export default function AdminSecurityPanel({
           <p className="text-xs text-[#6B6B6B] mt-1">30-minute inactivity timeout active</p>
         </div>
       </div>
+
+      {/* System Readiness Strip (zero secret values exposed) */}
+      {readinessChecks.length > 0 && (
+        <section className="bg-white border border-[#E8E0D5] rounded-xl p-5 sm:p-6 shadow-xs space-y-4">
+          <div className="border-b border-[#E8E0D5] pb-2">
+            <h2 className="font-serif text-lg font-bold text-[#5C3D1E]">System Readiness</h2>
+            <p className="text-xs text-[#6B6B6B] mt-0.5">
+              Read-only environment and schema verification. No secret values are ever read or rendered here.
+            </p>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {readinessChecks.map((check) => {
+              const badgeClass =
+                check.status === 'ok'
+                  ? 'bg-[#3A7D44]/10 text-[#285730] border-[#3A7D44]/25'
+                  : check.status === 'warn'
+                  ? 'bg-red-50 text-red-800 border-red-200'
+                  : 'bg-amber-50 text-amber-900 border-amber-200';
+              const badgeText =
+                check.status === 'ok' ? 'Ready' : check.status === 'warn' ? 'Attention' : 'Pending';
+              return (
+                <div
+                  key={check.label}
+                  className="p-3.5 rounded-xl bg-[#FDFBF7] border border-[#E8E0D5] flex flex-col gap-1"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-[#1A1A1A]">{check.label}</span>
+                    <span
+                      className={`shrink-0 px-2 py-0.5 rounded-full text-[10px] font-semibold border ${badgeClass}`}
+                    >
+                      {badgeText}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-[#6B6B6B]">{check.detail}</p>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* Sign out everywhere */}
       <section className="bg-white border border-[#E8E0D5] rounded-xl p-5 sm:p-6 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
