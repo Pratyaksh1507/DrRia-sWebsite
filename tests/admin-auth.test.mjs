@@ -260,7 +260,8 @@ describe('Phase 1: Single-Admin Authentication & Authorization Tests', () => {
       const content = fs.readFileSync(pagePath, 'utf8');
       assert.match(content, /export const instant = false/, 'Must define export const instant = false');
       assert.match(content, /requireAdmin/, 'Must enforce requireAdmin() authentication guard');
-      assert.match(content, /redirect\(['"]\/admin\/products['"]\)/, 'Must redirect verified AAL2 admin to /admin/products');
+      assert.match(content, /AdminDashboardShell/, 'Must render the live admin dashboard home shell');
+      assert.match(content, /No orders yet/, 'Must show honest "No orders yet" state until orders exist');
     });
 
     it('redirects unauthenticated visitor accessing /admin to /admin/login', () => {

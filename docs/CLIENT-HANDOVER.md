@@ -225,3 +225,47 @@ You will receive an instant diagnostic report:
 1. **Never commit `.env.local` to Git**: It contains production passwords and secret keys.
 2. **Mark Server Secrets as Sensitive in Vercel**: Ensure `SUPABASE_SECRET_KEY`, `DATABASE_URL`, `ADMIN_COOKIE_SECRET`, and `RAZORPAY_KEY_SECRET` are never exposed to client bundles.
 3. **Keep `ADMIN_COOKIE_SECRET` distinct**: Use different random secrets for Production and Preview environments.
+
+---
+
+## 🩺 How the Doctor Uses the Admin Dashboard
+
+Sign in at **`https://drrias.in/admin/login`** with your admin email, password, and 6-digit authenticator code (Google Authenticator / Authy / Apple Passwords). For safety, the portal automatically signs out after 30 minutes of inactivity. Sensitive edits (prices, stock, coupons, settings, and signing out all devices) require a recent authenticator check — if prompted, click **Re-verify MFA** and enter your current 6-digit code.
+
+### What Each Screen Does
+
+- **Dashboard (`/admin`)**: Shows live counts of active and draft products, how many products are low on stock, and the 8 most recent admin actions. Orders and Paid Revenue show **“No orders yet”** until real customer orders exist.
+- **Products (`/admin/products`)**: Full catalogue editor for names, prices, MRP, category, active/draft visibility, descriptions, ingredients, usage instructions, cautions, storage, manufacturer details, and image galleries.
+- **Inventory (`/admin/inventory`)**: Shows current stock units for every product alongside its health status (Healthy, Low stock, or Out of stock). Every adjustment requires a written reason and is recorded in the movement log; stock can never drop below zero.
+- **Coupons (`/admin/coupons`)**: Create, edit, activate, deactivate, or delete unused discount codes (percentage 1%–90% or flat ₹ amount, minimum order, max discount cap, total and per-customer caps, product restrictions, start/expiry dates, and first-order-only flag). Redemption counts are shown for each code. *(Note: coupons are managed here now and are not yet applied during storefront checkout.)*
+- **Customers (`/admin/customers`)**: Read-only directory of customer accounts showing name, email, masked phone number, joined date, and last sign-in. Click **View** on any row to see saved delivery addresses (also with masked phone numbers). Bulk export is intentionally disabled to protect customer privacy.
+- **Settings (`/admin/settings`)**: Manage flat shipping fee, free-shipping threshold (stored in paise with live rupee previews), support WhatsApp number, support email, and the internal low-stock alert threshold. Public-safe settings update the storefront cache automatically; every save records old and new values in the Audit log.
+- **Audit log (`/admin/audit`)**: Read-only history of every change made in the admin portal, filterable by action name, entity type, and date range. Expand any entry to inspect old and new values (passwords, tokens, and secrets are automatically redacted).
+- **Security (`/admin/security`)**: Displays your MFA enrollment and verification status (`AAL2`), last admin sign-in time, a **Sign out everywhere** button to revoke all active admin sessions across every device, and emergency account/MFA recovery steps.
+- **Coming soon**: **Orders**, **Refunds**, and **Analytics** remain labeled *Coming soon* in the sidebar while checkout payment wiring is completed in the next phase.
+
+### Common Day-to-Day Tasks
+
+1. **Change a product price or description**
+   - Open **Products**, find the product, and click **Edit**.
+   - Update **Price**, **MRP**, text fields, or images, then click **Save Changes**.
+   - If asked to re-verify MFA (required after 10 minutes), enter your 6-digit code and save again.
+   - The updated price appears immediately on the storefront.
+
+2. **Adjust stock when a new batch arrives (or bottles are damaged)**
+   - Open **Inventory** and click **Adjust Stock** next to the product.
+   - Enter a positive whole number to add units (e.g. `25`) or a negative whole number to subtract units (e.g. `-3`).
+   - Type a short **Mandatory Reason** (e.g. `New batch #2026-12 received` or `Damaged during transit`).
+   - Click **Save Adjustment**. The new stock level updates right away and a permanent line appears under **Recent Stock Movements**.
+
+3. **Create, pause, or remove a coupon**
+   - Open **Coupons** and click **Create Coupon**.
+   - Enter an uppercase code (e.g. `GLOW15`), choose **Percentage (1%–90%)** or **Flat amount (₹)**, set limits and start/expiry dates, and optionally select specific products or **First order only**.
+   - Click **Create Coupon**.
+   - To stop a coupon temporarily, click **Deactivate** (you can click **Activate** later). Only unused coupons can be deleted — used coupons stay for record-keeping and can be deactivated instead.
+
+4. **Update shipping rules, support contact, or low-stock alerts**
+   - Open **Settings**.
+   - Remember that shipping amounts are entered in **paise** (`100` paise = `₹1`, so `9900` = `₹99.00`; `0` = free shipping). Check the live rupee preview below each field before saving.
+   - Update **Support WhatsApp Number**, **Support Email**, or **Low-Stock Threshold (units)** as needed.
+   - Click **Save Settings**. If your last authenticator check was more than 15 minutes ago, complete the quick MFA check and save again.
