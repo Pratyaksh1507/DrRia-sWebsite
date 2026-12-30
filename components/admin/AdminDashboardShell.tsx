@@ -1,20 +1,24 @@
 import React from 'react';
 import Link from 'next/link';
 import AdminSidebarNav from './AdminSidebarNav';
+import AdminQuickSearch from './AdminQuickSearch';
+import type { AdminNavBadges } from '@/lib/admin-nav-badges';
 
 interface AdminDashboardShellProps {
   userEmail?: string | null;
+  badges?: AdminNavBadges;
   children: React.ReactNode;
 }
 
 export default function AdminDashboardShell({
   userEmail,
+  badges,
   children,
 }: AdminDashboardShellProps) {
   return (
     <div className="min-h-screen flex flex-col bg-[#FBF6EE]">
       {/* Top Bar */}
-      <header className="sticky top-0 z-30 bg-[#5C3D1E] text-[#FBF6EE] border-b border-[#7A532B] px-3 sm:px-6 lg:px-8 h-16 flex items-center justify-between shadow-xs gap-2">
+      <header className="sticky top-0 z-30 bg-[#5C3D1E] text-[#FBF6EE] border-b border-[#7A532B] px-3 sm:px-6 lg:px-8 h-16 flex items-center justify-between shadow-xs gap-2 print:hidden">
         <div className="flex items-center gap-2 sm:gap-3 min-w-0">
           <Link href="/admin" className="flex items-center gap-2 shrink-0">
             <span className="font-serif text-lg sm:text-xl font-bold tracking-tight text-[#FBF6EE]">
@@ -26,10 +30,12 @@ export default function AdminDashboardShell({
           </span>
         </div>
 
-        <div className="flex items-center gap-2 sm:gap-4 shrink-0">
-          <div className="hidden sm:flex flex-col text-right">
-            <span className="text-xs text-[#E8E0D5]/70">Signed in as</span>
-            <span className="text-sm font-medium text-[#FBF6EE] truncate max-w-[220px]">
+        <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+          <AdminQuickSearch />
+
+          <div className="hidden md:flex flex-col text-right">
+            <span className="text-[11px] text-[#E8E0D5]/70">Signed in as</span>
+            <span className="text-xs font-medium text-[#FBF6EE] truncate max-w-[200px]">
               {userEmail || 'Administrator'}
             </span>
           </div>
@@ -61,8 +67,8 @@ export default function AdminDashboardShell({
 
       {/* Main Shell: Sidebar + Content */}
       <div className="flex-1 flex flex-col md:flex-row max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 py-5 sm:py-8 md:gap-8">
-        <aside className="md:w-60 shrink-0 min-w-0">
-          <AdminSidebarNav />
+        <aside className="md:w-60 shrink-0 min-w-0 print:hidden">
+          <AdminSidebarNav badges={badges} />
         </aside>
 
         <main className="flex-1 min-w-0">{children}</main>

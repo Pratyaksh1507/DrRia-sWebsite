@@ -4,6 +4,7 @@ import { requireAdmin } from '@/lib/admin-auth';
 import { queryDb } from '@/lib/db';
 import { getAllSettingsForAdmin } from '@/lib/settings';
 import { loadAdminDashboard, parseRangeDays } from '@/lib/admin-dashboard';
+import { getAdminNavBadges } from '@/lib/admin-nav-badges';
 import { formatPaiseINR } from '@/lib/money';
 import AdminDashboardShell from '@/components/admin/AdminDashboardShell';
 import AdminDashboardCharts from '@/components/admin/AdminDashboardCharts';
@@ -19,7 +20,10 @@ export default async function AdminHomePage({ searchParams }: AdminHomePageProps
   const sp = await searchParams;
   const rangeDays = parseRangeDays(sp?.range);
   const { settings } = await getAllSettingsForAdmin();
-  const data = await loadAdminDashboard(rangeDays, settings.low_stock_threshold, queryDb);
+  const [data, badges] = await Promise.all([
+    loadAdminDashboard(rangeDays, settings.low_stock_threshold, queryDb),
+    getAdminNavBadges(),
+  ]);
 
   const severityStyles = {
     urgent: 'border-red-200 bg-red-50/70 text-red-900',
@@ -34,7 +38,7 @@ export default async function AdminHomePage({ searchParams }: AdminHomePageProps
   } as const;
 
   return (
-    <AdminDashboardShell userEmail={user.email}>
+    <AdminDashboardShell userEmail={user.email} badges={badges}>
       <div className="space-y-6">
         <div className="border-b border-[#E8E0D5] pb-3 flex flex-col sm:flex-row sm:items-end justify-between gap-2">
           <div>

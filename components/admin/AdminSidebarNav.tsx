@@ -3,57 +3,88 @@
 import React from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import type { AdminNavBadges } from '@/lib/admin-nav-badges';
 
-export default function AdminSidebarNav() {
+interface AdminSidebarNavProps {
+  badges?: AdminNavBadges;
+}
+
+export default function AdminSidebarNav({ badges }: AdminSidebarNavProps) {
   const pathname = usePathname();
 
   const navigationItems = [
-    { name: 'Dashboard', href: '/admin', active: pathname === '/admin', comingSoon: false },
+    { name: 'Dashboard', href: '/admin', active: pathname === '/admin', comingSoon: false, count: 0 },
+    {
+      name: 'Orders',
+      href: '/admin/orders',
+      active: pathname.startsWith('/admin/orders'),
+      comingSoon: false,
+      count: badges?.ordersPendingApproval ?? 0,
+    },
     {
       name: 'Products',
       href: '/admin/products',
       active: pathname.startsWith('/admin/products'),
       comingSoon: false,
+      count: 0,
     },
     {
       name: 'Inventory',
       href: '/admin/inventory',
       active: pathname.startsWith('/admin/inventory'),
       comingSoon: false,
+      count: badges?.lowOrOutStock ?? 0,
     },
     {
       name: 'Coupons',
       href: '/admin/coupons',
       active: pathname.startsWith('/admin/coupons'),
       comingSoon: false,
+      count: 0,
+    },
+    {
+      name: 'Reviews',
+      href: '/admin/reviews',
+      active: pathname.startsWith('/admin/reviews'),
+      comingSoon: false,
+      count: badges?.pendingReviews ?? 0,
     },
     {
       name: 'Customers',
       href: '/admin/customers',
       active: pathname.startsWith('/admin/customers'),
       comingSoon: false,
+      count: 0,
+    },
+    {
+      name: 'Analytics',
+      href: '/admin/analytics',
+      active: pathname.startsWith('/admin/analytics'),
+      comingSoon: false,
+      count: 0,
     },
     {
       name: 'Settings',
       href: '/admin/settings',
       active: pathname.startsWith('/admin/settings'),
       comingSoon: false,
+      count: 0,
     },
     {
       name: 'Audit log',
       href: '/admin/audit',
       active: pathname.startsWith('/admin/audit'),
       comingSoon: false,
+      count: 0,
     },
     {
       name: 'Security',
       href: '/admin/security',
       active: pathname.startsWith('/admin/security'),
       comingSoon: false,
+      count: 0,
     },
-    { name: 'Orders', href: '#', active: false, comingSoon: true },
-    { name: 'Refunds', href: '#', active: false, comingSoon: true },
-    { name: 'Analytics', href: '#', active: false, comingSoon: true },
+    { name: 'Refunds', href: '#', active: false, comingSoon: true, count: 0 },
   ];
 
   return (
@@ -69,13 +100,22 @@ export default function AdminSidebarNav() {
             <Link
               key={`mobile-${item.name}`}
               href={item.href}
-              className={`shrink-0 inline-flex items-center px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+              className={`shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap min-h-[38px] ${
                 item.active
                   ? 'bg-[#5C3D1E] text-[#FBF6EE]'
                   : 'bg-[#FAF4EA] text-[#5C3D1E] border border-[#E8E0D5] hover:bg-[#F3EBDD]'
               }`}
             >
-              {item.name}
+              <span>{item.name}</span>
+              {item.count > 0 && (
+                <span
+                  className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold tabular-nums ${
+                    item.active ? 'bg-[#C9952A] text-[#3E2914]' : 'bg-[#5C3D1E] text-[#FBF6EE]'
+                  }`}
+                >
+                  {item.count}
+                </span>
+              )}
             </Link>
           ))}
       </nav>
@@ -105,6 +145,15 @@ export default function AdminSidebarNav() {
                   />
                   <span>{item.name}</span>
                 </span>
+                {item.count > 0 && (
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold tabular-nums ${
+                      item.active ? 'bg-[#C9952A] text-[#3E2914]' : 'bg-[#5C3D1E] text-[#FBF6EE]'
+                    }`}
+                  >
+                    {item.count}
+                  </span>
+                )}
               </Link>
             ) : (
               <div
@@ -116,7 +165,7 @@ export default function AdminSidebarNav() {
                   <span>{item.name}</span>
                 </span>
                 <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[#E8E0D5]/70 text-[#5C3D1E]/70 uppercase tracking-wider">
-                  Coming soon
+                  Phase 3B
                 </span>
               </div>
             )}
