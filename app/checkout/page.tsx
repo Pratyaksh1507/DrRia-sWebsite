@@ -6,7 +6,11 @@ import { STORE_CONFIG } from '@/lib/config';
 import Link from 'next/link';
 import Image from 'next/image';
 import { useCartStore } from '@/lib/cart';
-import { processRazorpayPayment } from '@/lib/razorpay';
+import {
+  processRazorpayPayment,
+  resolvePublicRazorpayKeyId,
+  RAZORPAY_UNAVAILABLE_MESSAGE,
+} from '@/lib/razorpay';
 import { createClient } from '@/lib/supabase/client';
 import LoginForm from '@/components/auth/LoginForm';
 import { calculateGstBreakdown } from '@/lib/gst';
@@ -242,6 +246,10 @@ export default function CheckoutPage() {
     setErrorMessage('');
 
     try {
+      if (formData.paymentMethod === 'online') {
+        resolvePublicRazorpayKeyId();
+      }
+
       const idempotencyKey = `drria_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
 
       // 1. Create order on server (recalculating all prices strictly by slug)
@@ -329,16 +337,22 @@ export default function CheckoutPage() {
             );
           }
         },
-        onFailure: (rzpErr: any) => {
+        onFailure: (rzpErr: unknown) => {
           setIsProcessing(false);
-          setErrorMessage(
-            rzpErr.message || 'Payment was cancelled or unsuccessful. You can also order via WhatsApp below.'
-          );
+          const message =
+            rzpErr instanceof Error && rzpErr.message
+              ? rzpErr.message
+              : 'Payment was cancelled or unsuccessful. You can also order via WhatsApp below.';
+          setErrorMessage(message);
         },
       });
-    } catch (err: any) {
+    } catch (err: unknown) {
       setIsProcessing(false);
-      setErrorMessage(err.message || 'An error occurred while creating your order.');
+      const message =
+        err instanceof Error && err.message
+          ? err.message
+          : RAZORPAY_UNAVAILABLE_MESSAGE;
+      setErrorMessage(message);
     }
   };
 

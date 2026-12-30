@@ -79,6 +79,14 @@ Supabase provides the encrypted customer account database, saved addresses, orde
      ```
    > 💡 **Important:** The transaction pooler is essential for serverless platforms like Vercel to avoid connection pool exhaustion.
 
+3. **TLS / SSL Certificate Verification (`DATABASE_SSL_CA` — Proposed):**
+   - `lib/db.ts` keeps TLS certificate verification **strictly enabled** (`rejectUnauthorized: true`) for every non-localhost connection (only `localhost` / `127.0.0.1` skips TLS; `DATABASE_SSL_ALLOW_SELF_SIGNED=true` is an emergency opt-out and should remain unset in production).
+   - Because Supabase's pooler uses a Supabase-issued root certificate chain (**Supabase Root 2021 CA** / Prod CA) that may not be present in Node.js's default Mozilla trust bundle, download the **SSL Certificate** (`prod-ca-2021.crt`) from **Supabase Dashboard -> Project Settings -> Database -> SSL Configuration**.
+   - Proposed env var to wire into `lib/db.ts` when needed on strict TLS hosts (without disabling `rejectUnauthorized`):
+     - `DATABASE_SSL_CA` (Sensitive in Vercel, Production & Preview): full PEM contents (or base64-encoded PEM decoded server-side) passed as `ssl: { rejectUnauthorized: true, ca: decodedCa }`.
+     - Alternative runtime option on Node.js without code changes: set `NODE_EXTRA_CA_CERTS` to the mounted CA file path.
+   - **Never** set `ssl: { rejectUnauthorized: false }` in production as a permanent workaround.
+
 ---
 
 ### Step 2: Admin Security (`ADMIN_COOKIE_SECRET`)

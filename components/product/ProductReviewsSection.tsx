@@ -17,7 +17,7 @@ interface ProductReviewsSectionProps {
 export default function ProductReviewsSection({
   productSlug,
   productName,
-  initialRating = 5.0,
+  initialRating = 0,
   initialReviewsCount = 0,
 }: ProductReviewsSectionProps) {
   const [reviews, setReviews] = useState<ProductReview[]>([]);

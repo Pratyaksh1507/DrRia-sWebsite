@@ -17,6 +17,7 @@ export interface AdminProduct {
   stock_quantity: number;
   hsn_code: string;
   tax_rate: number | string;
+  tax_verified?: boolean;
   is_active: boolean;
   deleted_at: string | null;
   badge: string | null;
@@ -458,6 +459,11 @@ export default function AdminProductsManager({
                       <td className="py-3.5 px-4">
                         <div className="font-mono text-[#1A1A1A] text-xs">HSN {p.hsn_code}</div>
                         <div className="text-[11px] text-[#6B6B6B]">{p.tax_rate}% GST</div>
+                        {!p.tax_verified && (
+                          <span className="mt-1 inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-100 text-amber-900 border border-amber-200">
+                            Tax unverified
+                          </span>
+                        )}
                       </td>
 
                       {/* Status */}
