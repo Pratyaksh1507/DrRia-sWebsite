@@ -6,8 +6,10 @@ import {
   reviewSubmissionSchema,
   scanCDSCOCompliance,
   checkReviewRateLimit,
+  resolveReviewStatusForUpsert,
   ProductReview,
   ReviewSummary,
+  ReviewStatus,
 } from '@/lib/reviews';
 import { checkVerifiedBuyer } from '@/lib/reviews-server';
 
@@ -69,7 +71,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
       console.warn('[Reviews API] Query error (database may be offline or unmigrated):', error.message);
       // Return empty reviews gracefully rather than failing the page
       const emptySummary: ReviewSummary = {
-        averageRating: product.rating || 5.0,
+        averageRating: product.reviewsCount && product.reviewsCount > 0 ? product.rating || 0 : 0,
         totalReviews: product.reviewsCount || 0,
         distribution: { 5: 0, 4: 0, 3: 0, 2: 0, 1: 0 },
       };
@@ -104,7 +106,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
     }
 
     const averageRating =
-      totalCount > 0 ? parseFloat((ratingSum / totalCount).toFixed(2)) : product.rating || 5.0;
+      totalCount > 0 ? parseFloat((ratingSum / totalCount).toFixed(2)) : 0;
 
     const summary: ReviewSummary = {
       averageRating,
@@ -176,14 +178,24 @@ export async function POST(request: NextRequest, context: RouteContext) {
     const commentScan = scanCDSCOCompliance(comment);
     const isCompliant = headlineScan.compliant && commentScan.compliant;
 
-    // Non-compliant reviews are routed to pending moderation
-    const status = isCompliant ? 'approved' : 'pending';
-
     // 6. Verified Buyer Check
     const { isVerified, orderId } = await checkVerifiedBuyer(user.id, slug);
 
-    // 7. Insert / Upsert Review via Admin Client
+    // 7. Preserve existing admin-rejected status on user edits
     const adminSupabase = createAdminClient();
+    const { data: existingReview } = await adminSupabase
+      .from('product_reviews')
+      .select('status')
+      .eq('product_id', product.id)
+      .eq('user_id', user.id)
+      .maybeSingle<{ status: ReviewStatus }>();
+
+    const status = resolveReviewStatusForUpsert({
+      existingStatus: existingReview?.status ?? null,
+      isCompliant,
+    });
+
+    // 8. Insert / Upsert Review via Admin Client
     const reviewData = {
       product_id: product.id,
       user_id: user.id,
@@ -212,12 +224,17 @@ export async function POST(request: NextRequest, context: RouteContext) {
       );
     }
 
+    const responseMessage =
+      status === 'rejected'
+        ? 'Your changes were saved. This review remains hidden following prior moderation.'
+        : status === 'approved'
+        ? 'Thank you! Your review has been published.'
+        : 'Thank you! Your review is pending clinical review by Dr. Ria and will appear shortly.';
+
     return NextResponse.json(
       {
         review: insertedReview,
-        message: isCompliant
-          ? 'Thank you! Your review has been published.'
-          : 'Thank you! Your review is pending clinical review by Dr. Ria and will appear shortly.',
+        message: responseMessage,
       },
       { status: 201 }
     );

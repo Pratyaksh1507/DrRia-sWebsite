@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { Product } from '@/data/products';
 import { useCartStore } from '@/lib/cart';
@@ -11,8 +11,16 @@ interface ProductActionsProps {
 
 export default function ProductActions({ product }: ProductActionsProps) {
   const [quantity, setQuantity] = useState(1);
+  const [justAdded, setJustAdded] = useState(false);
+  const addedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const router = useRouter();
   const addItem = useCartStore((state) => state.addItem);
+
+  useEffect(() => {
+    return () => {
+      if (addedTimerRef.current) clearTimeout(addedTimerRef.current);
+    };
+  }, []);
 
   const isAvailable =
     product.inStock &&
@@ -22,6 +30,9 @@ export default function ProductActions({ product }: ProductActionsProps) {
   const handleAddToCart = () => {
     if (!isAvailable) return;
     addItem(product, quantity);
+    setJustAdded(true);
+    if (addedTimerRef.current) clearTimeout(addedTimerRef.current);
+    addedTimerRef.current = setTimeout(() => setJustAdded(false), 1100);
   };
 
   const handleBuyNow = () => {
@@ -82,9 +93,20 @@ export default function ProductActions({ product }: ProductActionsProps) {
               <button
                 type="button"
                 onClick={handleAddToCart}
-                className="flex-1 py-3.5 px-6 rounded-xl bg-[#5C3D1E] text-white text-sm font-semibold hover:bg-[#7A532B] transition-colors shadow-sm focus:outline-none focus:ring-2 focus:ring-[#5C3D1E]"
+                className={`btn-press flex-1 py-3.5 px-6 rounded-xl text-white text-sm font-semibold shadow-sm focus:outline-none focus:ring-2 focus:ring-[#5C3D1E] inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+                  justAdded ? 'bg-[#3A7D44] hover:bg-[#3A7D44]' : 'bg-[#5C3D1E] hover:bg-[#7A532B]'
+                }`}
               >
-                Add to Cart &bull; ₹{(product.price * quantity).toLocaleString('en-IN')}
+                {justAdded ? (
+                  <>
+                    <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5} aria-hidden="true">
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                    </svg>
+                    <span>Added to Cart</span>
+                  </>
+                ) : (
+                  <>Add to Cart &bull; ₹{(product.price * quantity).toLocaleString('en-IN')}</>
+                )}
               </button>
 
               <button
@@ -135,9 +157,20 @@ export default function ProductActions({ product }: ProductActionsProps) {
             <button
               type="button"
               onClick={handleAddToCart}
-              className="py-2.5 px-4 rounded-xl bg-[#5C3D1E] text-white text-xs font-semibold shadow-xs"
+              className={`btn-press py-2.5 px-4 rounded-xl text-white text-xs font-semibold shadow-xs inline-flex items-center gap-1 ${
+                justAdded ? 'bg-[#3A7D44]' : 'bg-[#5C3D1E]'
+              }`}
             >
-              Add to Cart
+              {justAdded ? (
+                <>
+                  <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5} aria-hidden="true">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                  </svg>
+                  <span>Added</span>
+                </>
+              ) : (
+                'Add to Cart'
+              )}
             </button>
             <button
               type="button"

@@ -23,7 +23,20 @@ export async function GET() {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
-    const adminSupabase = createAdminClient();
+    let adminSupabase;
+    try {
+      adminSupabase = createAdminClient();
+    } catch (configErr) {
+      console.error(
+        '[Cart GET] Supabase admin client unavailable:',
+        configErr instanceof Error ? configErr.message : configErr
+      );
+      return NextResponse.json(
+        { error: 'Cart service is temporarily unavailable.' },
+        { status: 503 }
+      );
+    }
+
     const { data: cartRecord, error } = await adminSupabase
       .from('carts')
       .select('items')
@@ -31,7 +44,11 @@ export async function GET() {
       .maybeSingle();
 
     if (error && error.code !== 'PGRST116') {
-      console.warn('[Cart Fetch Error]', error);
+      console.error('[Cart Fetch Error]', error.code, error.message);
+      return NextResponse.json(
+        { error: 'Unable to load your saved cart right now.' },
+        { status: 503 }
+      );
     }
 
     const rawItems: RawCartItem[] =
@@ -125,7 +142,20 @@ export async function PUT(request: Request) {
       }
     }
 
-    const adminSupabase = createAdminClient();
+    let adminSupabase;
+    try {
+      adminSupabase = createAdminClient();
+    } catch (configErr) {
+      console.error(
+        '[Cart PUT] Supabase admin client unavailable:',
+        configErr instanceof Error ? configErr.message : configErr
+      );
+      return NextResponse.json(
+        { error: 'Cart service is temporarily unavailable.' },
+        { status: 503 }
+      );
+    }
+
     const { error } = await adminSupabase.from('carts').upsert({
       user_id: user.id,
       items: cleanItems,
@@ -133,7 +163,11 @@ export async function PUT(request: Request) {
     });
 
     if (error) {
-      console.warn('[Cart Upsert Warning]', error);
+      console.error('[Cart Upsert Error]', error.code, error.message);
+      return NextResponse.json(
+        { error: 'Unable to save your cart right now.' },
+        { status: 503 }
+      );
     }
 
     return NextResponse.json({ success: true, count: cleanItems.length });

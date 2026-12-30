@@ -4,6 +4,8 @@ import { z } from 'zod';
 import { requireAdminApi, requireRecentAuth } from '@/lib/admin-auth';
 import { queryDb } from '@/lib/db';
 import { logAuditEvent } from '@/lib/audit';
+import { sanitizeProductImageUrl, mergePrimaryProductImage } from '@/lib/product-media';
+import { normalizeGalleryImages } from '@/lib/admin-validators';
 
 const createProductSchema = z
   .object({
@@ -25,6 +27,18 @@ const createProductSchema = z
     is_active: z.boolean().default(false),
     badge: z.string().optional().default(''),
     image_url: z.string().optional().default(''),
+    size: z.string().optional().default(''),
+    images: z.array(z.unknown()).optional(),
+    badges: z.array(z.string()).optional(),
+    key_ingredients: z.array(z.string()).optional(),
+    benefits: z.array(z.string()).optional(),
+    full_ingredients: z.string().optional().default(''),
+    how_to_use: z.string().optional().default(''),
+    storage: z.string().optional().default(''),
+    caution: z.string().optional().default(''),
+    manufacturer_details: z.string().optional().default(''),
+    marketed_by: z.string().optional().default(''),
+    mfg_lic_no: z.string().optional().default(''),
   })
   .refine((data) => data.mrp >= data.price, {
     message: 'MRP must be greater than or equal to the selling price',
@@ -42,13 +56,13 @@ export async function GET(request: Request) {
 
   try {
     const res = await queryDb(
-      `SELECT * FROM public.products ORDER BY created_at DESC;`
+      `SELECT * FROM public.products WHERE deleted_at IS NULL ORDER BY created_at DESC;`
     );
     return NextResponse.json({ products: res.rows });
   } catch (err: unknown) {
     console.error('[Admin Products GET Error]', err);
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : 'Failed to fetch products' },
+      { error: 'Unable to fetch products right now.' },
       { status: 500 }
     );
   }
@@ -92,6 +106,33 @@ export async function POST(request: Request) {
   const data = parsed.data;
   const ip = request.headers.get('x-forwarded-for') || null;
 
+  let resolvedImageUrl: string | null = null;
+  if (data.image_url && data.image_url.trim()) {
+    const safeUrl = sanitizeProductImageUrl(data.image_url);
+    if (!safeUrl) {
+      return NextResponse.json(
+        { error: 'Image URL must be an https:// URL or a relative /images/ path.' },
+        { status: 400 }
+      );
+    }
+    resolvedImageUrl = safeUrl;
+  }
+
+  let resolvedImages = resolvedImageUrl
+    ? mergePrimaryProductImage([], resolvedImageUrl, data.name)
+    : [];
+
+  if (data.images !== undefined) {
+    const normalized = normalizeGalleryImages(data.images, data.name);
+    if (!normalized.valid) {
+      return NextResponse.json({ error: normalized.error }, { status: 400 });
+    }
+    resolvedImages = normalized.images;
+    if (resolvedImages.length > 0) {
+      resolvedImageUrl = resolvedImages[0].src;
+    }
+  }
+
   try {
     // 1. Verify slug uniqueness
     const slugCheck = await queryDb(
@@ -106,7 +147,7 @@ export async function POST(request: Request) {
       );
     }
 
-    // 2. Insert new product
+    // 2. Insert new product (keeping image_url and images[] synchronized)
     const insertRes = await queryDb(
       `INSERT INTO public.products (
         slug,
@@ -121,8 +162,23 @@ export async function POST(request: Request) {
         tax_rate,
         is_active,
         badge,
-        image_url
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+        image_url,
+        size,
+        images,
+        badges,
+        key_ingredients,
+        benefits,
+        full_ingredients,
+        how_to_use,
+        storage,
+        caution,
+        manufacturer_details,
+        marketed_by,
+        mfg_lic_no
+      ) VALUES (
+        $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13,
+        $14, $15::jsonb, $16::jsonb, $17::jsonb, $18::jsonb, $19, $20, $21, $22, $23, $24, $25
+      )
       RETURNING *;`,
       [
         data.slug,
@@ -137,7 +193,19 @@ export async function POST(request: Request) {
         data.tax_rate,
         data.is_active,
         data.badge || null,
-        data.image_url || null,
+        resolvedImageUrl,
+        data.size || null,
+        JSON.stringify(resolvedImages),
+        JSON.stringify(data.badges ?? []),
+        JSON.stringify(data.key_ingredients ?? []),
+        JSON.stringify(data.benefits ?? []),
+        data.full_ingredients || null,
+        data.how_to_use || null,
+        data.storage || null,
+        data.caution || null,
+        data.manufacturer_details || null,
+        data.marketed_by || null,
+        data.mfg_lic_no || null,
       ]
     );
 
@@ -174,9 +242,8 @@ export async function POST(request: Request) {
   } catch (err: unknown) {
     console.error('[Admin Product Create Error]', err);
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : 'Database insertion error' },
+      { error: 'Unable to create product right now.' },
       { status: 500 }
     );
   }
 }
-

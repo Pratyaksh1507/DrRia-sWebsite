@@ -31,6 +31,7 @@ export async function generateStaticParams() {
   return [
     { slug: 'anti-pigmentation-lip-balm' },
     { slug: 'vita-c-daily-glow-face-wash' },
+    { slug: 'hair-growth-oil' },
     { slug: 'hydroboost-face-moisturizer' },
     { slug: 'spf50-sunscreen' },
   ];

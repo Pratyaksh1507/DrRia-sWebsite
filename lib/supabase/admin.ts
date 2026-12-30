@@ -14,12 +14,24 @@ export function createAdminClient() {
     throw new Error('Security violation: createAdminClient must strictly be executed on the server.');
   }
 
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://placeholder.supabase.co';
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const secretKey =
     process.env.SUPABASE_SECRET_KEY ||
     process.env.SUPABASE_SERVICE_ROLE_KEY;
 
-  return createClient(supabaseUrl, secretKey || 'placeholder-service-key', {
+  if (!supabaseUrl || supabaseUrl.includes('placeholder')) {
+    throw new Error(
+      'Supabase configuration error: NEXT_PUBLIC_SUPABASE_URL is missing or set to a placeholder.'
+    );
+  }
+
+  if (!secretKey || !secretKey.trim() || secretKey.includes('placeholder')) {
+    throw new Error(
+      'Supabase configuration error: SUPABASE_SECRET_KEY or SUPABASE_SERVICE_ROLE_KEY is missing or empty.'
+    );
+  }
+
+  return createClient(supabaseUrl, secretKey.trim(), {
     auth: {
       autoRefreshToken: false,
       persistSession: false,

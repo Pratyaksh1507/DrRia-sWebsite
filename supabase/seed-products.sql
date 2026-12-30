@@ -13,8 +13,10 @@
 -- TAX CLASSIFICATION & PUBLISHING NOTICE:
 -- - Skincare items (lip balm, face wash, moisturizer, sunscreen) hold cosmetic
 --   manufacturing credentials and are classified under HSN 3304 @ 18% GST (published).
--- - Hair Growth Oil is marked is_active = false (UNPUBLISHED) pending business
---   and accountant confirmation of AYUSH licensing (HSN 3004 @ 12% vs HSN 3305 @ 18%).
+-- - Hair Growth Oil is published under HSN 3305 @ 18% GST per owner confirmation;
+--   verify AYUSH vs cosmetic HSN classification (3004 @ 12% vs 3305 @ 18%) with accountant.
+-- - Gel Moisturizer is marked is_active = false (UNPUBLISHED draft) while using
+--   temporary spf50-sunscreen placeholder data.
 -- =============================================================================
 
 INSERT INTO public.products (
@@ -81,9 +83,9 @@ INSERT INTO public.products (
   411,
   411,
   100,
-  '3305', -- HSN 3305: Preparations for use on the hair (Pending accountant AYUSH review)
+  '3305', -- HSN 3305: Preparations for use on the hair (verify AYUSH classification with accountant)
   18.00,  -- Standard GST rate 18%
-  false,  -- UNPUBLISHED: Tax classification requiring accountant confirmation
+  true,   -- Published per owner confirmation
   'Paraben Free',
   '/images/hair-growth-oil-lifestyle-768.webp',
   4.90,
@@ -124,5 +126,23 @@ INSERT INTO public.products (
   '/images/spf50-sunscreen-lifestyle-768.webp',
   4.90,
   182
+),
+(
+  'a1000000-0000-4000-8000-000000000006',
+  'gel-moisturizer',
+  'Gel Moisturizer',
+  'skin',
+  'With Liquorice + Aloe Vera + Vitamin E',
+  'High-protection broad spectrum sunscreen shielding skin from both UVA and UVB rays while deeply hydrating and brightening with botanical liquorice and aloe.',
+  555,
+  555,
+  100,
+  '3304', -- Placeholder HSN copied from spf50-sunscreen; confirm before publishing
+  18.00,  -- Placeholder GST rate copied from spf50-sunscreen; confirm before publishing
+  false,  -- UNPUBLISHED: Draft temporarily using spf50-sunscreen placeholder data
+  'PA+++ Certified',
+  '/images/spf50-sunscreen-lifestyle-768.webp',
+  NULL,   -- No reviews yet; avoids fabricating a rating
+  0
 )
 ON CONFLICT (slug) DO NOTHING;

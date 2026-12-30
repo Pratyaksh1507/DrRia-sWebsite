@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { requireAdminApi, requireRecentAuth } from '@/lib/admin-auth';
 import { queryDb } from '@/lib/db';
 import { logAuditEvent } from '@/lib/audit';
+import { sanitizeTrackingUrl } from '@/lib/admin-validators';
 
 const updateOrderSchema = z.object({
   status: z
@@ -54,7 +55,7 @@ export async function GET(request: Request, { params }: RouteParams) {
   } catch (err: unknown) {
     console.error('[Admin Order Details GET Error]', err);
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : 'Failed to fetch order details' },
+      { error: 'Failed to fetch order details.' },
       { status: 500 }
     );
   }
@@ -145,8 +146,12 @@ export async function PATCH(request: Request, { params }: RouteParams) {
     }
 
     if (updates.tracking_url !== undefined) {
+      const checked = sanitizeTrackingUrl(updates.tracking_url);
+      if (!checked.valid) {
+        return NextResponse.json({ error: checked.error }, { status: 400 });
+      }
       updateFields.push(`tracking_url = $${paramIndex}`);
-      values.push(updates.tracking_url);
+      values.push(checked.value);
       paramIndex++;
     }
 
@@ -205,7 +210,7 @@ export async function PATCH(request: Request, { params }: RouteParams) {
   } catch (err: unknown) {
     console.error('[Admin Order PATCH Error]', err);
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : 'Failed to update order' },
+      { error: 'Failed to update order.' },
       { status: 500 }
     );
   }

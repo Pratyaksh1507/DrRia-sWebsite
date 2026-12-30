@@ -100,11 +100,14 @@ export function isSupabaseConfigured(): boolean {
  * Safe for static builds and server components.
  */
 function getPublicSupabase() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://xhjkczndewkocqwsebry.supabase.co';
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key =
     process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
-    'sb_publishable_NL2dn8xfvLegDdqugr_kWQ_vomnUcBT';
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+
+  if (!url || !key) {
+    throw new ProductQueryError('Supabase public client environment variables are missing.');
+  }
 
   return createClient(url, key, {
     auth: { persistSession: false },
@@ -290,8 +293,13 @@ export async function getAllProducts(options?: {
   }
 
   // Supabase environment variables are absent (local dev without .env / mock mode)
+  const UNPUBLISHED_SLUGS = new Set(['gel-moisturizer']);
   return staticProducts
-    .filter((p) => (options?.includeUnpublished ? true : p.slug !== 'hair-growth-oil'))
+    .filter((p) =>
+      options?.includeUnpublished
+        ? true
+        : p.isActive !== false && !UNPUBLISHED_SLUGS.has(p.slug)
+    )
     .map((p) => {
       const price = p.price;
       const mrp = p.mrp != null ? p.mrp : price;
@@ -301,13 +309,14 @@ export async function getAllProducts(options?: {
           : mrp > price
           ? Math.round(((mrp - price) / mrp) * 100)
           : 0;
+      const isActive = p.isActive !== false && !UNPUBLISHED_SLUGS.has(p.slug);
 
       return {
         ...p,
         mrp,
         discountPercentage,
-        isActive: p.slug !== 'hair-growth-oil',
-        inStock: p.slug !== 'hair-growth-oil',
+        isActive,
+        inStock: isActive && p.inStock !== false,
       };
     });
 }

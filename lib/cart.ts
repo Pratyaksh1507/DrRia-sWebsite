@@ -21,6 +21,8 @@ interface CartStore {
   currentUser: CartUser | null;
   restoreMessage: string | null;
   droppedNotice: string | null;
+  lastAddedSlug: string | null;
+  lastAddedToken: number;
 
   // Actions
   addItem: (product: Product, qty?: number) => void;
@@ -142,6 +144,8 @@ export const useCartStore = create<CartStore>((set, get) => ({
   currentUser: null,
   restoreMessage: null,
   droppedNotice: null,
+  lastAddedSlug: null,
+  lastAddedToken: 0,
 
   setRestoreMessage: (msg) => set({ restoreMessage: msg }),
   setDroppedNotice: (msg) => set({ droppedNotice: msg }),
@@ -161,7 +165,12 @@ export const useCartStore = create<CartStore>((set, get) => ({
       newItems = [...state.items, { product, quantity: Math.min(10, qty) }];
     }
 
-    set({ isOpen: true, items: newItems });
+    set({
+      isOpen: true,
+      items: newItems,
+      lastAddedSlug: product.slug,
+      lastAddedToken: Date.now(),
+    });
 
     if (state.currentUser) {
       debounceSyncServerCart(newItems, state.currentUser);
@@ -205,7 +214,7 @@ export const useCartStore = create<CartStore>((set, get) => ({
 
   clearCart: () => {
     const state = get();
-    set({ items: [] });
+    set({ items: [], lastAddedSlug: null });
     if (state.currentUser) {
       debounceSyncServerCart([], state.currentUser);
     } else {
@@ -344,6 +353,7 @@ export const useCartStore = create<CartStore>((set, get) => ({
       currentUser: null,
       restoreMessage: null,
       droppedNotice: null,
+      lastAddedSlug: null,
     });
   },
 }));

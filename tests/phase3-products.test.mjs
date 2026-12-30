@@ -29,33 +29,43 @@ describe('Phase 3: Product Catalogue & Dynamic Storefront Integration', () => {
       const slugs = publicProducts.map((p) => p.slug);
       assert.ok(slugs.includes('anti-pigmentation-lip-balm'), 'Includes Lip Balm');
       assert.ok(slugs.includes('vita-c-daily-glow-face-wash'), 'Includes Face Wash');
+      assert.ok(slugs.includes('hair-growth-oil'), 'Includes published Hair Growth Oil');
       assert.ok(slugs.includes('hydroboost-face-moisturizer'), 'Includes Moisturizer');
       assert.ok(slugs.includes('spf50-sunscreen'), 'Includes Sunscreen');
 
-      // Crucial: Hair Growth Oil MUST NOT be in public storefront catalogue
+      // Crucial: Draft Gel Moisturizer MUST NOT be in public storefront catalogue
       assert.equal(
-        slugs.includes('hair-growth-oil'),
+        slugs.includes('gel-moisturizer'),
         false,
-        'Hair Growth Oil must remain unpublished on public storefront'
+        'Draft Gel Moisturizer must remain unpublished on public storefront'
       );
     });
 
-    test('getAllProducts({ includeUnpublished: true }) returns the complete 5 product catalogue', async () => {
+    test('getAllProducts({ includeUnpublished: true }) returns the complete product catalogue including unpublished drafts', async () => {
       const allProducts = await getAllProducts({ includeUnpublished: true });
       const slugs = allProducts.map((p) => p.slug);
 
-      assert.ok(slugs.includes('hair-growth-oil'), 'Includes unpublished Hair Growth Oil for admin');
+      assert.ok(slugs.includes('hair-growth-oil'), 'Includes Hair Growth Oil');
       const hairOil = allProducts.find((p) => p.slug === 'hair-growth-oil');
-      assert.equal(hairOil.isActive, false, 'Hair Growth Oil marked isActive: false');
+      assert.equal(hairOil.isActive, true, 'Hair Growth Oil marked isActive: true');
+
+      assert.ok(slugs.includes('gel-moisturizer'), 'Includes unpublished Gel Moisturizer draft for admin');
+      const gelMoisturizer = allProducts.find((p) => p.slug === 'gel-moisturizer');
+      assert.equal(gelMoisturizer.isActive, false, 'Gel Moisturizer marked isActive: false');
+      assert.equal(gelMoisturizer.inStock, false, 'Gel Moisturizer marked inStock: false');
     });
 
     test('getProductBySlug hides unpublished products from public storefront', async () => {
       const hairOilPublic = await getProductBySlug('hair-growth-oil');
-      assert.equal(hairOilPublic, undefined, 'Public lookup of unpublished product must return undefined');
+      assert.ok(hairOilPublic, 'Public lookup of published Hair Growth Oil must return product');
+      assert.equal(hairOilPublic.slug, 'hair-growth-oil');
 
-      const hairOilAdmin = await getProductBySlug('hair-growth-oil', { includeUnpublished: true });
-      assert.ok(hairOilAdmin, 'Admin lookup must return unpublished product');
-      assert.equal(hairOilAdmin.slug, 'hair-growth-oil');
+      const gelPublic = await getProductBySlug('gel-moisturizer');
+      assert.equal(gelPublic, undefined, 'Public lookup of draft Gel Moisturizer must return undefined');
+
+      const gelAdmin = await getProductBySlug('gel-moisturizer', { includeUnpublished: true });
+      assert.ok(gelAdmin, 'Admin lookup must return draft Gel Moisturizer');
+      assert.equal(gelAdmin.slug, 'gel-moisturizer');
     });
 
     test('product images and responsive properties are populated', async () => {
@@ -71,7 +81,7 @@ describe('Phase 3: Product Catalogue & Dynamic Storefront Integration', () => {
 
   describe('2. Inactive Product Purchase Prevention & Order Protection', () => {
     test('rejects inactive or unpublished product from order creation', async () => {
-      const testItem = { slug: 'hair-growth-oil', quantity: 1 };
+      const testItem = { slug: 'gel-moisturizer', quantity: 1 };
       const product = await getProductBySlug(testItem.slug);
 
       const canPurchase = Boolean(product && product.isActive !== false && product.inStock);
@@ -203,8 +213,12 @@ describe('Phase 3: Product Catalogue & Dynamic Storefront Integration', () => {
         'Includes Hair Growth Oil'
       );
       assert.ok(
+        seedSql.includes("'gel-moisturizer'"),
+        'Includes draft Gel Moisturizer'
+      );
+      assert.ok(
         seedSql.includes('false,  -- UNPUBLISHED'),
-        'Hair Growth Oil must be configured unpublished (is_active: false)'
+        'Draft Gel Moisturizer must be configured unpublished (is_active: false)'
       );
     });
 

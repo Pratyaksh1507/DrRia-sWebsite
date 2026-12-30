@@ -1,6 +1,7 @@
 import React, { Suspense } from 'react';
 import { Metadata } from 'next';
 import { redirect } from 'next/navigation';
+import { connection } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 import ProfileSection from '@/components/account/ProfileSection';
 import AddressesSection from '@/components/account/AddressesSection';
@@ -26,6 +27,7 @@ function AccountLoadingSkeleton() {
 }
 
 async function AccountContent() {
+  await connection();
   const supabase = await createClient();
   const {
     data: { user },

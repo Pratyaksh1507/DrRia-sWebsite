@@ -2,6 +2,7 @@ import React, { Suspense } from 'react';
 import { Metadata } from 'next';
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
+import { connection } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 
 interface CustomerOrderItem {
@@ -41,6 +42,7 @@ function OrderDetailSkeleton() {
 }
 
 async function OrderDetailContent({ params }: OrderDetailPageProps) {
+  await connection();
   const { id: orderId } = await params;
   const supabase = await createClient();
 

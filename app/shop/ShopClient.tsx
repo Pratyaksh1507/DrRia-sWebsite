@@ -16,13 +16,19 @@ export default function ShopClient({ products }: ShopClientProps) {
   const [activeCategory, setActiveCategory] = useState<string>(initialCategory);
   const [sortBy, setSortBy] = useState<'featured' | 'price-asc' | 'price-desc'>('featured');
 
-  const categories = [
-    { id: 'all', label: 'All Products' },
-    { id: 'skin', label: 'Facial Care' },
-    { id: 'hair', label: 'Hair Care' },
-    { id: 'lips', label: 'Lip Care' },
-    { id: 'sun', label: 'Sun Protection' },
-  ];
+  const categories = useMemo(() => {
+    const allCategories = [
+      { id: 'all', label: 'All Products' },
+      { id: 'skin', label: 'Facial Care' },
+      { id: 'hair', label: 'Hair Care' },
+      { id: 'lips', label: 'Lip Care' },
+      { id: 'sun', label: 'Sun Protection' },
+    ];
+    const available = new Set(products.map((p) => p.category));
+    return allCategories.filter(
+      (cat) => cat.id === 'all' || available.has(cat.id as Product['category']) || cat.id === activeCategory
+    );
+  }, [products, activeCategory]);
 
   const filteredAndSorted = useMemo(() => {
     let result = products;
@@ -73,7 +79,7 @@ export default function ShopClient({ products }: ShopClientProps) {
           <select
             id="sort-select"
             value={sortBy}
-            onChange={(e) => setSortBy(e.target.value as any)}
+            onChange={(e) => setSortBy(e.target.value as 'featured' | 'price-asc' | 'price-desc')}
             className="px-3 py-1.5 rounded-lg bg-white border border-[#E8E0D5] text-xs font-medium text-[#1A1A1A] focus:outline-none focus:ring-2 focus:ring-[#5C3D1E]"
           >
             <option value="featured">Featured</option>

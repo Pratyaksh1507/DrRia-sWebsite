@@ -9,7 +9,7 @@ export interface StockAdjustmentItem {
 
 /**
  * Decrements product stock quantities upon confirmed order placement or payment capture.
- * If stock reaches 0, atomically marks in_stock as false.
+ * Storefront availability (inStock) is derived from stock_quantity > 0 && is_active.
  */
 export async function decrementProductStock(
   items: StockAdjustmentItem[]
@@ -27,7 +27,6 @@ export async function decrementProductStock(
       const res = await queryDb(
         `UPDATE public.products
          SET stock_quantity = GREATEST(0, stock_quantity - $1),
-             in_stock = CASE WHEN (stock_quantity - $1) <= 0 THEN false ELSE in_stock END,
              updated_at = NOW()
          WHERE slug = $2;`,
         [item.quantity, item.slug]
@@ -49,7 +48,7 @@ export async function decrementProductStock(
 
       const { data: product } = await adminSupabase
         .from('products')
-        .select('id, stock_quantity, in_stock')
+        .select('id, stock_quantity')
         .eq('slug', item.slug)
         .single();
 
@@ -59,7 +58,6 @@ export async function decrementProductStock(
           .from('products')
           .update({
             stock_quantity: newStock,
-            in_stock: newStock > 0,
             updated_at: new Date().toISOString(),
           })
           .eq('id', product.id);
