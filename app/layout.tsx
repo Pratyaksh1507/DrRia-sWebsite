@@ -114,7 +114,11 @@ export default function RootLayout({
   };
 
   return (
-    <html lang="en" className={`${playfair.variable} ${inter.variable}`}>
+    <html
+      lang="en"
+      data-scroll-behavior="smooth"
+      className={`${playfair.variable} ${inter.variable}`}
+    >
       <head>
         <script
           type="application/ld+json"

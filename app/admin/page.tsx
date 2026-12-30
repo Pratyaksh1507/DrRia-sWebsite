@@ -5,6 +5,10 @@ import { queryDb } from '@/lib/db';
 import { getAllSettingsForAdmin } from '@/lib/settings';
 import { maskSensitiveAuditValue } from '@/lib/admin-part-a';
 import AdminDashboardShell from '@/components/admin/AdminDashboardShell';
+import AdminDashboardCharts, {
+  type DailyMetricPoint,
+  type CatalogueHealthBreakdown,
+} from '@/components/admin/AdminDashboardCharts';
 
 export const instant = false;
 
@@ -23,8 +27,14 @@ export default async function AdminHomePage() {
   let activeProducts = 0;
   let inactiveProducts = 0;
   let lowStockCount = 0;
+  let outOfStockCount = 0;
+  let activeHealthyCount = 0;
+  let totalProducts = 0;
+  let totalUsers = 0;
+  let activeCoupons = 0;
   let ordersCount = 0;
   let revenueTotal = 0;
+  let dailySeries: DailyMetricPoint[] = [];
   let recentAudits: RecentAuditRow[] = [];
   let dbError: string | null = null;
 
@@ -33,24 +43,45 @@ export default async function AdminHomePage() {
 
   try {
     const productStats = await queryDb<{
+      total_count: number;
       active_count: number;
       inactive_count: number;
       low_stock_count: number;
+      out_of_stock_count: number;
+      active_healthy_count: number;
     }>(
       `SELECT
+         COUNT(*)::int AS total_count,
          COUNT(*) FILTER (WHERE is_active = true)::int AS active_count,
          COUNT(*) FILTER (WHERE is_active = false)::int AS inactive_count,
-         COUNT(*) FILTER (WHERE stock_quantity <= $1)::int AS low_stock_count
+         COUNT(*) FILTER (WHERE stock_quantity > 0 AND stock_quantity <= $1)::int AS low_stock_count,
+         COUNT(*) FILTER (WHERE stock_quantity = 0)::int AS out_of_stock_count,
+         COUNT(*) FILTER (WHERE is_active = true AND stock_quantity > $1)::int AS active_healthy_count
        FROM public.products
        WHERE deleted_at IS NULL;`,
       [lowStockThreshold]
     );
 
     if (productStats.rows[0]) {
+      totalProducts = productStats.rows[0].total_count;
       activeProducts = productStats.rows[0].active_count;
       inactiveProducts = productStats.rows[0].inactive_count;
       lowStockCount = productStats.rows[0].low_stock_count;
+      outOfStockCount = productStats.rows[0].out_of_stock_count;
+      activeHealthyCount = productStats.rows[0].active_healthy_count;
     }
+
+    const usersCountRes = await queryDb<{ total_users: number }>(
+      `SELECT COUNT(*)::int AS total_users FROM auth.users;`
+    );
+    totalUsers = usersCountRes.rows[0]?.total_users ?? 0;
+
+    try {
+      const couponsRes = await queryDb<{ active_coupons: number }>(
+        `SELECT COUNT(*) FILTER (WHERE is_active = true)::int AS active_coupons FROM public.coupons;`
+      );
+      activeCoupons = couponsRes.rows[0]?.active_coupons ?? 0;
+    } catch {}
 
     const orderStats = await queryDb<{ total_orders: number; total_revenue: number }>(
       `SELECT
@@ -64,6 +95,61 @@ export default async function AdminHomePage() {
       revenueTotal = orderStats.rows[0].total_revenue;
     }
 
+    const seriesRes = await queryDb<{
+      day: string;
+      users_count: number;
+      orders_count: number;
+      revenue_total: number;
+    }>(
+      `WITH days AS (
+         SELECT generate_series(
+           (now() AT TIME ZONE 'Asia/Kolkata')::date - interval '29 days',
+           (now() AT TIME ZONE 'Asia/Kolkata')::date,
+           interval '1 day'
+         )::date AS day
+       ),
+       user_daily AS (
+         SELECT (created_at AT TIME ZONE 'Asia/Kolkata')::date AS day,
+                COUNT(*)::int AS cnt
+         FROM auth.users
+         WHERE created_at >= now() - interval '31 days'
+         GROUP BY 1
+       ),
+       order_daily AS (
+         SELECT (created_at AT TIME ZONE 'Asia/Kolkata')::date AS day,
+                COUNT(*)::int AS orders_cnt,
+                COALESCE(SUM(total) FILTER (WHERE status IN ('paid','processing','shipped','delivered')), 0)::int AS rev
+         FROM public.orders
+         WHERE created_at >= now() - interval '31 days'
+         GROUP BY 1
+       )
+       SELECT
+         to_char(d.day, 'YYYY-MM-DD') AS day,
+         COALESCE(u.cnt, 0)::int AS users_count,
+         COALESCE(o.orders_cnt, 0)::int AS orders_count,
+         COALESCE(o.rev, 0)::int AS revenue_total
+       FROM days d
+       LEFT JOIN user_daily u ON u.day = d.day
+       LEFT JOIN order_daily o ON o.day = d.day
+       ORDER BY d.day ASC;`
+    );
+
+    dailySeries = seriesRes.rows.map((row) => {
+      const parsed = new Date(`${row.day}T00:00:00+05:30`);
+      const label = parsed.toLocaleDateString('en-IN', {
+        day: 'numeric',
+        month: 'short',
+        timeZone: 'Asia/Kolkata',
+      });
+      return {
+        date: row.day,
+        label,
+        users: row.users_count,
+        orders: row.orders_count,
+        revenue: row.revenue_total,
+      };
+    });
+
     const auditRes = await queryDb<RecentAuditRow>(
       `SELECT id, action, entity_type, entity_id, new_value, created_at
        FROM public.audit_logs
@@ -75,6 +161,17 @@ export default async function AdminHomePage() {
     console.error('[AdminHomePage] Failed to query dashboard stats:', err);
     dbError = 'Some live metrics could not be loaded right now.';
   }
+
+  const catalogueHealth: CatalogueHealthBreakdown = {
+    activeHealthy: activeHealthyCount,
+    lowStock: lowStockCount,
+    outOfStock: outOfStockCount,
+    inactiveDraft: inactiveProducts,
+    totalProducts,
+    activeCoupons,
+    totalUsers,
+    lowStockThreshold,
+  };
 
   return (
     <AdminDashboardShell userEmail={user.email}>
@@ -95,7 +192,22 @@ export default async function AdminHomePage() {
         )}
 
         {/* Real Database KPI Cards */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
+          <Link
+            href="/admin/customers"
+            className="bg-white border border-[#E8E0D5] rounded-xl p-5 shadow-2xs hover:border-[#C9952A] transition-colors"
+          >
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-[#5C3D1E]">
+              Users
+            </p>
+            <p className="text-3xl font-serif font-bold text-[#5C3D1E] mt-1 tabular-nums">
+              {totalUsers}
+            </p>
+            <p className="text-xs text-[#6B6B6B] mt-1">
+              Registered accounts
+            </p>
+          </Link>
+
           <Link
             href="/admin/products"
             className="bg-white border border-[#E8E0D5] rounded-xl p-5 shadow-2xs hover:border-[#C9952A] transition-colors"
@@ -162,6 +274,9 @@ export default async function AdminHomePage() {
             )}
           </div>
         </div>
+
+        {/* Live 30-Day Users, Revenue & Orders Graph + Store Essentials */}
+        <AdminDashboardCharts dailySeries={dailySeries} health={catalogueHealth} />
 
         {/* Recent Audit Events */}
         <section className="bg-white border border-[#E8E0D5] rounded-xl overflow-hidden shadow-xs">

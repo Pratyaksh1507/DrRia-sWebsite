@@ -3,6 +3,8 @@ import { requireAdmin } from '@/lib/admin-auth';
 import { queryDb } from '@/lib/db';
 import AdminProductsManager, { AdminProduct } from '@/components/admin/AdminProductsManager';
 
+export const instant = false;
+
 export default async function AdminProductsPage() {
   await requireAdmin();
 

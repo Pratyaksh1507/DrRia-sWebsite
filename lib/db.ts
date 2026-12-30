@@ -7,6 +7,26 @@ const { Pool } = pg;
 
 let pool: pg.Pool | null = null;
 
+function resolveSslConfig(connectionString: string): pg.PoolConfig['ssl'] {
+  const isLocalHost =
+    connectionString.includes('localhost') || connectionString.includes('127.0.0.1');
+  if (isLocalHost) {
+    return false;
+  }
+
+  const allowSelfSigned = process.env.DATABASE_SSL_ALLOW_SELF_SIGNED === 'true';
+  const rawCa = process.env.DATABASE_SSL_CA?.trim();
+
+  if (rawCa) {
+    const ca = rawCa.includes('BEGIN CERTIFICATE')
+      ? rawCa.replace(/\\n/g, '\n')
+      : Buffer.from(rawCa, 'base64').toString('utf8');
+    return { rejectUnauthorized: true, ca };
+  }
+
+  return { rejectUnauthorized: !allowSelfSigned };
+}
+
 export function getDbPool(): pg.Pool {
   if (!pool) {
     let connectionString = process.env.DATABASE_URL;
@@ -23,13 +43,9 @@ export function getDbPool(): pg.Pool {
       throw new Error('DATABASE_URL environment variable is not defined.');
     }
 
-    const allowSelfSigned = process.env.DATABASE_SSL_ALLOW_SELF_SIGNED === 'true';
-    const isLocalHost =
-      connectionString.includes('localhost') || connectionString.includes('127.0.0.1');
-
     pool = new Pool({
       connectionString,
-      ssl: isLocalHost ? false : { rejectUnauthorized: !allowSelfSigned },
+      ssl: resolveSslConfig(connectionString),
       max: 2,
       idleTimeoutMillis: 30000,
       connectionTimeoutMillis: 10000,

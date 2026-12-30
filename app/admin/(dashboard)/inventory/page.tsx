@@ -7,6 +7,8 @@ import AdminInventoryManager, {
   type InventoryMovementRow,
 } from '@/components/admin/AdminInventoryManager';
 
+export const instant = false;
+
 export default async function AdminInventoryPage() {
   await requireAdmin();
 

@@ -3,6 +3,8 @@ import { requireAdmin } from '@/lib/admin-auth';
 import { createClient } from '@/lib/supabase/server';
 import AdminSecurityPanel from '@/components/admin/AdminSecurityPanel';
 
+export const instant = false;
+
 export default async function AdminSecurityPage() {
   const user = await requireAdmin();
   const supabase = await createClient();

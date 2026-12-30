@@ -8,6 +8,8 @@ import AdminCustomersManager, {
 
 const PAGE_SIZE = 15;
 
+export const instant = false;
+
 export default async function AdminCustomersPage() {
   await requireAdmin();
 

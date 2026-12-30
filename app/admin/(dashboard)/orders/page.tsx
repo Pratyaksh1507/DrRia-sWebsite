@@ -6,6 +6,8 @@ import AdminOrdersManager, {
   OrderMetrics,
 } from '@/components/admin/AdminOrdersManager';
 
+export const instant = false;
+
 export default async function AdminOrdersPage() {
   await requireAdmin();
 

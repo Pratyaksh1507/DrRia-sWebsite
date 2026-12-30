@@ -6,6 +6,8 @@ import AdminCouponsManager, {
   type CouponProductOption,
 } from '@/components/admin/AdminCouponsManager';
 
+export const instant = false;
+
 export default async function AdminCouponsPage() {
   await requireAdmin();
 

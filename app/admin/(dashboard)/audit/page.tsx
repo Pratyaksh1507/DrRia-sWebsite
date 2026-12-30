@@ -6,6 +6,8 @@ import AdminAuditViewer, { type AuditLogRow } from '@/components/admin/AdminAudi
 
 const PAGE_SIZE = 20;
 
+export const instant = false;
+
 export default async function AdminAuditPage() {
   await requireAdmin();
 
