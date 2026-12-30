@@ -1,7 +1,18 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import Link from 'next/link';
+
+type CouponStatusChip = 'all' | 'active' | 'scheduled' | 'expired' | 'inactive';
+
+function getCouponLifecycleStatus(c: AdminCouponRow, nowMs: number): Exclude<CouponStatusChip, 'all'> {
+  if (!c.is_active) return 'inactive';
+  const startMs = Date.parse(c.starts_at);
+  const expMs = c.expires_at ? Date.parse(c.expires_at) : null;
+  if (expMs !== null && !Number.isNaN(expMs) && expMs < nowMs) return 'expired';
+  if (!Number.isNaN(startMs) && startMs > nowMs) return 'scheduled';
+  return 'active';
+}
 
 export interface AdminCouponRow {
   id: string;
@@ -69,6 +80,7 @@ export default function AdminCouponsManager({
   initialError = null,
 }: AdminCouponsManagerProps) {
   const [coupons, setCoupons] = useState<AdminCouponRow[]>(initialCoupons);
+  const [statusChip, setStatusChip] = useState<CouponStatusChip>('all');
   const [modalOpen, setModalOpen] = useState(false);
   const [editingCoupon, setEditingCoupon] = useState<AdminCouponRow | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<AdminCouponRow | null>(null);
@@ -79,6 +91,21 @@ export default function AdminCouponsManager({
     message: string;
     mfaRequired?: boolean;
   } | null>(initialError ? { type: 'error', message: initialError } : null);
+
+  const [nowMs] = useState(() => Date.now());
+
+  const chipCounts = useMemo(() => {
+    const counts = { all: coupons.length, active: 0, scheduled: 0, expired: 0, inactive: 0 };
+    for (const c of coupons) {
+      counts[getCouponLifecycleStatus(c, nowMs)] += 1;
+    }
+    return counts;
+  }, [coupons, nowMs]);
+
+  const filteredCoupons = useMemo(() => {
+    if (statusChip === 'all') return coupons;
+    return coupons.filter((c) => getCouponLifecycleStatus(c, nowMs) === statusChip);
+  }, [coupons, statusChip, nowMs]);
 
   const openCreate = () => {
     setEditingCoupon(null);
@@ -270,6 +297,42 @@ export default function AdminCouponsManager({
         </div>
       )}
 
+      {/* Status Filter Chips & Reconciled Summary */}
+      <div className="bg-[#FAF4EA] border border-[#E8E0D5] rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filter coupons by status">
+          {(
+            [
+              { key: 'all', label: 'All' },
+              { key: 'active', label: 'Active' },
+              { key: 'scheduled', label: 'Scheduled' },
+              { key: 'expired', label: 'Expired' },
+              { key: 'inactive', label: 'Inactive' },
+            ] as const
+          ).map((chip) => {
+            const active = statusChip === chip.key;
+            return (
+              <button
+                key={chip.key}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setStatusChip(chip.key)}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold transition-colors min-h-[34px] ${
+                  active
+                    ? 'bg-[#5C3D1E] text-[#FBF6EE]'
+                    : 'bg-white text-[#5C3D1E] border border-[#E8E0D5] hover:bg-[#F3EBDD]'
+                }`}
+              >
+                <span>{chip.label}</span>
+                <span className="tabular-nums opacity-80">{chipCounts[chip.key]}</span>
+              </button>
+            );
+          })}
+        </div>
+        <span className="text-xs font-medium text-[#5C3D1E] tabular-nums shrink-0">
+          Showing {filteredCoupons.length} of {coupons.length} coupons
+        </span>
+      </div>
+
       <section className="bg-white border border-[#E8E0D5] rounded-xl overflow-hidden shadow-xs">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs min-w-[740px]">
@@ -285,19 +348,42 @@ export default function AdminCouponsManager({
               </tr>
             </thead>
             <tbody className="divide-y divide-[#E8E0D5]/60">
-              {coupons.length === 0 ? (
+              {filteredCoupons.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="py-10 px-4 text-center text-[#6B6B6B]">
-                    No coupons created yet. Click &ldquo;Create Coupon&rdquo; to add your first code.
+                    {coupons.length === 0
+                      ? 'No coupons created yet. Click "Create Coupon" to add your first code.'
+                      : 'No coupons match the selected status filter.'}
                   </td>
                 </tr>
               ) : (
-                coupons.map((c) => {
+                filteredCoupons.map((c) => {
                   const usedTotal = Math.max(
                     Number(c.times_used || 0),
                     Number(c.redemption_count || 0)
                   );
                   const canDelete = usedTotal === 0;
+                  const lifecycle = getCouponLifecycleStatus(c, nowMs);
+                  const usagePct =
+                    c.usage_limit && c.usage_limit > 0
+                      ? Math.min(100, Math.round((usedTotal / c.usage_limit) * 100))
+                      : null;
+                  const badgeStyle =
+                    lifecycle === 'active'
+                      ? 'bg-[#3A7D44]/10 text-[#285730]'
+                      : lifecycle === 'scheduled'
+                      ? 'bg-[#C9952A]/20 text-[#5C3D1E]'
+                      : lifecycle === 'expired'
+                      ? 'bg-red-100 text-red-800'
+                      : 'bg-[#E8E0D5] text-[#5C3D1E]';
+                  const badgeLabel =
+                    lifecycle === 'active'
+                      ? 'Active'
+                      : lifecycle === 'scheduled'
+                      ? 'Scheduled'
+                      : lifecycle === 'expired'
+                      ? 'Expired'
+                      : 'Inactive';
                   return (
                     <tr key={c.id} className="hover:bg-[#FAF4EA]/40">
                       <td className="py-3 px-4">
@@ -342,19 +428,28 @@ export default function AdminCouponsManager({
                             : 'No expiry'}
                         </div>
                       </td>
-                      <td className="py-3 px-4 font-mono font-semibold text-[#5C3D1E] tabular-nums">
-                        {usedTotal}
-                        {c.usage_limit ? ` / ${c.usage_limit}` : ''}
+                      <td className="py-3 px-4 font-mono font-semibold text-[#5C3D1E] tabular-nums min-w-[110px]">
+                        <div>
+                          {usedTotal}
+                          {c.usage_limit ? ` / ${c.usage_limit}` : ''}
+                        </div>
+                        {usagePct !== null && (
+                          <div
+                            className="mt-1 h-1.5 w-full rounded-full bg-[#E8E0D5] overflow-hidden"
+                            aria-label={`${usagePct}% of usage limit redeemed`}
+                          >
+                            <div
+                              className="h-full rounded-full bg-[#C9952A]"
+                              style={{ width: `${usagePct}%` }}
+                            />
+                          </div>
+                        )}
                       </td>
                       <td className="py-3 px-4">
                         <span
-                          className={`inline-flex px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wide ${
-                            c.is_active
-                              ? 'bg-[#3A7D44]/10 text-[#285730]'
-                              : 'bg-[#E8E0D5] text-[#5C3D1E]'
-                          }`}
+                          className={`inline-flex px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wide ${badgeStyle}`}
                         >
-                          {c.is_active ? 'Active' : 'Inactive'}
+                          {badgeLabel}
                         </span>
                       </td>
                       <td className="py-3 px-4 text-right whitespace-nowrap space-x-1.5">

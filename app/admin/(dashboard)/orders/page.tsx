@@ -9,8 +9,14 @@ import AdminOrdersManager, {
 
 export const instant = false;
 
-export default async function AdminOrdersPage() {
+interface AdminOrdersPageProps {
+  searchParams: Promise<{ q?: string }>;
+}
+
+export default async function AdminOrdersPage({ searchParams }: AdminOrdersPageProps) {
   await requireAdmin();
+  const sp = await searchParams;
+  const initialSearch = typeof sp?.q === 'string' ? sp.q.trim().slice(0, 80) : '';
 
   let initialOrders: AdminOrder[] = [];
   const initialMetrics: OrderMetrics = {
@@ -172,6 +178,7 @@ export default async function AdminOrdersPage() {
     <AdminOrdersManager
       initialOrders={initialOrders}
       initialMetrics={initialMetrics}
+      initialSearch={initialSearch}
       initialError={loadError}
     />
   );

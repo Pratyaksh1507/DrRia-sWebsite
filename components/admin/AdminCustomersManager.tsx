@@ -1,14 +1,26 @@
 'use client';
 
 import React, { useState } from 'react';
+import Link from 'next/link';
+import { formatPaiseINR } from '@/lib/money';
 
 export interface CustomerSummaryRow {
   id: string;
   name: string;
   email: string;
   phoneMasked: string;
+  paidOrdersCount: number;
+  totalSpentPaise: number;
   joinedAt: string;
   lastSignInAt: string | null;
+}
+
+interface CustomerRecentOrder {
+  id: string;
+  orderNumber: string | null;
+  status: string;
+  totalPaise: number;
+  createdAt: string;
 }
 
 interface CustomerAddressRow {
@@ -25,6 +37,7 @@ interface CustomerAddressRow {
 
 interface CustomerDetail extends CustomerSummaryRow {
   addresses: CustomerAddressRow[];
+  recentOrders?: CustomerRecentOrder[];
 }
 
 interface AdminCustomersManagerProps {
@@ -107,12 +120,14 @@ export default function AdminCustomersManager({
 
       <section className="bg-white border border-[#E8E0D5] rounded-xl overflow-hidden shadow-xs">
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs min-w-[640px]">
+          <table className="w-full text-left text-xs min-w-[740px]">
             <thead className="bg-[#FAF4EA] border-b border-[#E8E0D5] text-[#5C3D1E] uppercase tracking-wider text-[10px]">
               <tr>
                 <th className="py-3 px-4">Name</th>
                 <th className="py-3 px-4">Email</th>
                 <th className="py-3 px-4">Phone</th>
+                <th className="py-3 px-4">Paid Orders</th>
+                <th className="py-3 px-4">Total Spent</th>
                 <th className="py-3 px-4">Joined</th>
                 <th className="py-3 px-4">Last Sign-in</th>
                 <th className="py-3 px-4 text-right">Details</th>
@@ -121,22 +136,35 @@ export default function AdminCustomersManager({
             <tbody className="divide-y divide-[#E8E0D5]/60">
               {isLoadingPage ? (
                 <tr>
-                  <td colSpan={6} className="py-8 px-4 text-center text-[#6B6B6B]">
+                  <td colSpan={8} className="py-8 px-4 text-center text-[#6B6B6B]">
                     Loading page {page}...
                   </td>
                 </tr>
               ) : customers.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-10 px-4 text-center text-[#6B6B6B]">
+                  <td colSpan={8} className="py-10 px-4 text-center text-[#6B6B6B]">
                     No customer accounts found yet.
                   </td>
                 </tr>
               ) : (
                 customers.map((c) => (
                   <tr key={c.id} className="hover:bg-[#FAF4EA]/40">
-                    <td className="py-3 px-4 font-semibold text-[#1A1A1A]">{c.name}</td>
+                    <td className="py-3 px-4">
+                      <div className="font-semibold text-[#1A1A1A]">{c.name}</div>
+                      {c.paidOrdersCount >= 2 && (
+                        <span className="mt-0.5 inline-flex px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#C9952A]/20 text-[#5C3D1E]">
+                          Repeat buyer
+                        </span>
+                      )}
+                    </td>
                     <td className="py-3 px-4 text-[#5C3D1E] break-all">{c.email}</td>
                     <td className="py-3 px-4 font-mono text-[#6B6B6B]">{c.phoneMasked}</td>
+                    <td className="py-3 px-4 font-semibold text-[#5C3D1E] tabular-nums">
+                      {c.paidOrdersCount}
+                    </td>
+                    <td className="py-3 px-4 font-semibold text-[#5C3D1E] tabular-nums whitespace-nowrap">
+                      {c.paidOrdersCount > 0 ? formatPaiseINR(c.totalSpentPaise) : '—'}
+                    </td>
                     <td className="py-3 px-4 text-[#6B6B6B] tabular-nums whitespace-nowrap">
                       {new Date(c.joinedAt).toLocaleDateString('en-IN')}
                     </td>
@@ -150,7 +178,7 @@ export default function AdminCustomersManager({
                         type="button"
                         onClick={() => openDetail(c.id)}
                         disabled={loadingDetail}
-                        className="px-2.5 py-1 rounded border border-[#E8E0D5] text-[#5C3D1E] font-semibold hover:bg-[#FAF4EA]"
+                        className="px-2.5 py-1 rounded border border-[#E8E0D5] text-[#5C3D1E] font-semibold hover:bg-[#FAF4EA] min-h-[36px]"
                       >
                         View
                       </button>
@@ -236,7 +264,54 @@ export default function AdminCustomersManager({
                     : 'Never'}
                 </dd>
               </div>
+              <div>
+                <dt className="text-[#6B6B6B] uppercase tracking-wider text-[10px]">Paid Orders</dt>
+                <dd className="font-semibold text-[#5C3D1E] mt-0.5 tabular-nums">
+                  {selectedDetail.paidOrdersCount}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[#6B6B6B] uppercase tracking-wider text-[10px]">Total Spent</dt>
+                <dd className="font-semibold text-[#5C3D1E] mt-0.5 tabular-nums">
+                  {selectedDetail.paidOrdersCount > 0
+                    ? formatPaiseINR(selectedDetail.totalSpentPaise)
+                    : 'No paid orders'}
+                </dd>
+              </div>
             </dl>
+
+            <div className="space-y-2.5">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-[#5C3D1E]">
+                Recent Orders
+              </h3>
+              {!selectedDetail.recentOrders || selectedDetail.recentOrders.length === 0 ? (
+                <p className="text-xs text-[#6B6B6B] p-4 rounded-xl bg-white border border-[#E8E0D5]">
+                  No orders placed yet.
+                </p>
+              ) : (
+                <div className="rounded-xl bg-white border border-[#E8E0D5] divide-y divide-[#E8E0D5]/60">
+                  {selectedDetail.recentOrders.map((ord) => (
+                    <Link
+                      key={ord.id}
+                      href={`/admin/orders?q=${encodeURIComponent(ord.orderNumber || ord.id)}`}
+                      className="flex items-center justify-between gap-2 p-3 text-xs hover:bg-[#FAF4EA]/60 transition-colors"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-mono font-bold text-[#5C3D1E] truncate">
+                          {ord.orderNumber || ord.id}
+                        </div>
+                        <div className="text-[11px] text-[#6B6B6B]">
+                          {new Date(ord.createdAt).toLocaleDateString('en-IN')} &middot; {ord.status}
+                        </div>
+                      </div>
+                      <span className="font-semibold text-[#5C3D1E] tabular-nums shrink-0">
+                        {formatPaiseINR(ord.totalPaise)}
+                      </span>
+                    </Link>
+                  ))}
+                </div>
+              )}
+            </div>
 
             <div className="space-y-2.5">
               <h3 className="text-xs font-semibold uppercase tracking-wider text-[#5C3D1E]">

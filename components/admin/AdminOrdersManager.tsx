@@ -66,6 +66,7 @@ export interface OrderMetrics {
 interface AdminOrdersManagerProps {
   initialOrders: AdminOrder[];
   initialMetrics: OrderMetrics;
+  initialSearch?: string;
   initialError?: string | null;
 }
 
@@ -74,12 +75,13 @@ const COURIER_PRESETS = ['Delhivery', 'Blue Dart', 'Shiprocket', 'DTDC', 'India 
 export default function AdminOrdersManager({
   initialOrders,
   initialMetrics,
+  initialSearch = '',
   initialError = null,
 }: AdminOrdersManagerProps) {
   const router = useRouter();
   const [orders, setOrders] = useState<AdminOrder[]>(initialOrders);
   const [metrics] = useState<OrderMetrics>(initialMetrics);
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useState(initialSearch);
   const [statusFilter, setStatusFilter] = useState('all');
 
   const [activeOrder, setActiveOrder] = useState<AdminOrder | null>(null);

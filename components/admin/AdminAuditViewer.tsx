@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import { formatAuditEntry } from '@/lib/audit-format';
 
 export interface AuditLogRow {
   id: string;
@@ -18,6 +19,8 @@ interface AdminAuditViewerProps {
   initialLogs: AuditLogRow[];
   initialTotal: number;
   pageSize: number;
+  initialAction?: string;
+  initialEntity?: string;
   initialError?: string | null;
 }
 
@@ -36,13 +39,15 @@ export default function AdminAuditViewer({
   initialLogs,
   initialTotal,
   pageSize,
+  initialAction = '',
+  initialEntity = '',
   initialError = null,
 }: AdminAuditViewerProps) {
   const [logs, setLogs] = useState<AuditLogRow[]>(initialLogs);
   const [total, setTotal] = useState(initialTotal);
   const [page, setPage] = useState(1);
-  const [actionFilter, setActionFilter] = useState('');
-  const [entityFilter, setEntityFilter] = useState('');
+  const [actionFilter, setActionFilter] = useState(initialAction);
+  const [entityFilter, setEntityFilter] = useState(initialEntity);
   const [fromFilter, setFromFilter] = useState('');
   const [toFilter, setToFilter] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -201,9 +206,9 @@ export default function AdminAuditViewer({
             <thead className="bg-[#FAF4EA] border-b border-[#E8E0D5] text-[#5C3D1E] uppercase tracking-wider text-[10px]">
               <tr>
                 <th className="py-3 px-4">When</th>
-                <th className="py-3 px-4">Action</th>
+                <th className="py-3 px-4">Event</th>
                 <th className="py-3 px-4">Entity</th>
-                <th className="py-3 px-4">Changes (Redacted)</th>
+                <th className="py-3 px-4">Summary &amp; Changes</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#E8E0D5]/60">
@@ -220,60 +225,93 @@ export default function AdminAuditViewer({
                   </td>
                 </tr>
               ) : (
-                logs.map((row) => (
-                  <tr key={row.id} className="align-top hover:bg-[#FAF4EA]/30">
-                    <td className="py-3 px-4 whitespace-nowrap text-[#6B6B6B] tabular-nums">
-                      <div>{new Date(row.created_at).toLocaleString('en-IN')}</div>
-                      {row.ip && (
-                        <div className="text-[10px] font-mono text-[#6B6B6B]/80 mt-0.5">
-                          IP: {row.ip}
-                        </div>
-                      )}
-                    </td>
-                    <td className="py-3 px-4 font-mono font-semibold text-[#5C3D1E]">
-                      {row.action}
-                    </td>
-                    <td className="py-3 px-4">
-                      <div className="font-semibold text-[#1A1A1A]">{row.entity_type}</div>
-                      <div className="font-mono text-[10px] text-[#6B6B6B] break-all max-w-[160px]">
-                        {row.entity_id}
-                      </div>
-                    </td>
-                    <td className="py-3 px-4 min-w-[260px]">
-                      {row.old_value === null && row.new_value === null ? (
-                        <span className="text-[#6B6B6B]">No payload</span>
-                      ) : (
-                        <details className="group">
-                          <summary className="cursor-pointer font-semibold text-[#5C3D1E] hover:text-[#C9952A] select-none">
-                            Inspect old / new values
-                          </summary>
-                          <div className="mt-2 space-y-2">
-                            {row.old_value !== null && (
-                              <div>
-                                <div className="text-[10px] uppercase tracking-wider font-semibold text-red-700 mb-0.5">
-                                  Old
-                                </div>
-                                <pre className="p-2 rounded bg-[#FDFBF7] border border-[#E8E0D5] text-[10px] font-mono overflow-x-auto max-h-40">
-                                  {JSON.stringify(row.old_value, null, 2)}
-                                </pre>
-                              </div>
-                            )}
-                            {row.new_value !== null && (
-                              <div>
-                                <div className="text-[10px] uppercase tracking-wider font-semibold text-[#285730] mb-0.5">
-                                  New
-                                </div>
-                                <pre className="p-2 rounded bg-[#FDFBF7] border border-[#E8E0D5] text-[10px] font-mono overflow-x-auto max-h-40">
-                                  {JSON.stringify(row.new_value, null, 2)}
-                                </pre>
-                              </div>
-                            )}
+                logs.map((row) => {
+                  const formatted = formatAuditEntry(row);
+                  const dotColor =
+                    formatted.severity === 'urgent'
+                      ? 'bg-red-600'
+                      : formatted.severity === 'warning'
+                      ? 'bg-[#C9952A]'
+                      : 'bg-[#3A7D44]';
+                  return (
+                    <tr key={row.id} className="align-top hover:bg-[#FAF4EA]/30">
+                      <td className="py-3 px-4 whitespace-nowrap text-[#6B6B6B] tabular-nums">
+                        <div>{new Date(row.created_at).toLocaleString('en-IN')}</div>
+                        {row.ip && (
+                          <div className="text-[10px] font-mono text-[#6B6B6B]/80 mt-0.5">
+                            IP: {row.ip}
                           </div>
-                        </details>
-                      )}
-                    </td>
-                  </tr>
-                ))
+                        )}
+                      </td>
+                      <td className="py-3 px-4">
+                        <div className="flex items-center gap-2 font-semibold text-[#1A1A1A]">
+                          <span className={`w-2 h-2 rounded-full shrink-0 ${dotColor}`} aria-hidden="true" />
+                          <span>{formatted.title}</span>
+                        </div>
+                        <div className="text-[10px] font-mono text-[#6B6B6B] mt-0.5 pl-4">
+                          {row.action}
+                        </div>
+                      </td>
+                      <td className="py-3 px-4">
+                        <div className="font-semibold text-[#1A1A1A]">{row.entity_type}</div>
+                        <div className="font-mono text-[10px] text-[#6B6B6B] break-all max-w-[160px]">
+                          {row.entity_id}
+                        </div>
+                      </td>
+                      <td className="py-3 px-4 min-w-[280px] space-y-2">
+                        <p className="text-xs text-[#5C3D1E] font-medium">{formatted.summary}</p>
+                        {formatted.diffs.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5">
+                            {formatted.diffs.map((diff) => (
+                              <span
+                                key={diff.field}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] bg-[#FAF4EA] border border-[#E8E0D5] text-[#5C3D1E]"
+                              >
+                                <span className="font-semibold">{diff.label}:</span>
+                                {diff.before !== '—' ? (
+                                  <>
+                                    <span className="line-through text-[#6B6B6B]">{diff.before}</span>
+                                    <span aria-hidden="true">&rarr;</span>
+                                  </>
+                                ) : null}
+                                <span className="font-semibold text-[#285730]">{diff.after}</span>
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                        {formatted.maskedOld === null && formatted.maskedNew === null ? null : (
+                          <details className="group">
+                            <summary className="cursor-pointer text-[11px] font-semibold text-[#5C3D1E]/80 hover:text-[#C9952A] select-none">
+                              View raw JSON
+                            </summary>
+                            <div className="mt-2 space-y-2">
+                              {formatted.maskedOld !== null && (
+                                <div>
+                                  <div className="text-[10px] uppercase tracking-wider font-semibold text-red-700 mb-0.5">
+                                    Old
+                                  </div>
+                                  <pre className="p-2 rounded bg-[#FDFBF7] border border-[#E8E0D5] text-[10px] font-mono overflow-x-auto max-h-40">
+                                    {JSON.stringify(formatted.maskedOld, null, 2)}
+                                  </pre>
+                                </div>
+                              )}
+                              {formatted.maskedNew !== null && (
+                                <div>
+                                  <div className="text-[10px] uppercase tracking-wider font-semibold text-[#285730] mb-0.5">
+                                    New
+                                  </div>
+                                  <pre className="p-2 rounded bg-[#FDFBF7] border border-[#E8E0D5] text-[10px] font-mono overflow-x-auto max-h-40">
+                                    {JSON.stringify(formatted.maskedNew, null, 2)}
+                                  </pre>
+                                </div>
+                              )}
+                            </div>
+                          </details>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>

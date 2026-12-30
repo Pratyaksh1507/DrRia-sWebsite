@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import Link from 'next/link';
 
 export interface InventoryProductRow {
@@ -10,6 +10,7 @@ export interface InventoryProductRow {
   category: string;
   stock_quantity: number;
   is_active: boolean;
+  units_sold_30d?: number;
   updated_at: string;
 }
 
@@ -47,6 +48,10 @@ export default function AdminInventoryManager({
   const [adjustingId, setAdjustingId] = useState<string | null>(null);
   const [deltaInput, setDeltaInput] = useState('');
   const [reasonInput, setReasonInput] = useState('');
+  const [movProductFilter, setMovProductFilter] = useState('all');
+  const [movDirFilter, setMovDirFilter] = useState<'all' | 'in' | 'out'>('all');
+  const [movDateFrom, setMovDateFrom] = useState('');
+  const [movDateTo, setMovDateTo] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const [notice, setNotice] = useState<{
     type: 'success' | 'error';
@@ -59,6 +64,29 @@ export default function AdminInventoryManager({
   ).length;
   const outOfStockCount = products.filter((p) => Number(p.stock_quantity) === 0).length;
   const totalUnits = products.reduce((sum, p) => sum + Number(p.stock_quantity || 0), 0);
+
+  const filteredMovements = useMemo(() => {
+    return movements.filter((m) => {
+      if (movProductFilter !== 'all' && m.product_id !== movProductFilter) return false;
+      if (movDirFilter === 'in' && m.delta <= 0) return false;
+      if (movDirFilter === 'out' && m.delta >= 0) return false;
+      if (movDateFrom) {
+        const fromMs = Date.parse(`${movDateFrom}T00:00:00`);
+        if (!Number.isNaN(fromMs) && Date.parse(m.created_at) < fromMs) return false;
+      }
+      if (movDateTo) {
+        const toMs = Date.parse(`${movDateTo}T23:59:59.999`);
+        if (!Number.isNaN(toMs) && Date.parse(m.created_at) > toMs) return false;
+      }
+      return true;
+    });
+  }, [movements, movProductFilter, movDirFilter, movDateFrom, movDateTo]);
+
+  const applyQuickDelta = (increment: number) => {
+    const current = Number.parseInt(deltaInput, 10);
+    const base = Number.isFinite(current) ? current : 0;
+    setDeltaInput(String(base + increment));
+  };
 
   const openAdjust = (productId: string) => {
     setAdjustingId(productId);
@@ -146,16 +174,28 @@ export default function AdminInventoryManager({
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 border-b border-[#E8E0D5] pb-3">
         <div>
           <h1 className="text-2xl font-serif font-bold text-[#5C3D1E]">Inventory</h1>
-          <p className="text-sm text-[#5C3D1E]/70 mt-1">
+          <p className="text-sm text-[#5C3D1E]/70 mt-1 print:hidden">
             Adjust stock with a mandatory reason. Every change is logged and cannot go below zero.
           </p>
+          <p className="hidden print:block text-xs text-[#6B6B6B] mt-1">
+            Physical Stock-Count Sheet &middot; Generated {new Date().toLocaleDateString('en-IN')}
+          </p>
         </div>
-        <Link
-          href="/admin/settings"
-          className="inline-flex items-center px-3 py-1.5 rounded-lg border border-[#E8E0D5] bg-[#FAF4EA] text-xs font-semibold text-[#5C3D1E] hover:bg-[#F3EBDD] self-start sm:self-auto"
-        >
-          Low-stock threshold: {lowStockThreshold} units
-        </Link>
+        <div className="flex flex-wrap items-center gap-2 print:hidden self-start sm:self-auto">
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="inline-flex items-center px-3 py-1.5 rounded-lg border border-[#E8E0D5] bg-white text-xs font-semibold text-[#5C3D1E] hover:bg-[#FAF4EA] min-h-[38px]"
+          >
+            Print Stock-Count Sheet
+          </button>
+          <Link
+            href="/admin/settings"
+            className="inline-flex items-center px-3 py-1.5 rounded-lg border border-[#E8E0D5] bg-[#FAF4EA] text-xs font-semibold text-[#5C3D1E] hover:bg-[#F3EBDD] min-h-[38px]"
+          >
+            Low-stock threshold: {lowStockThreshold} units
+          </Link>
+        </div>
       </div>
 
       {notice && (
@@ -228,20 +268,25 @@ export default function AdminInventoryManager({
                 <th className="py-2.5 px-4">Product</th>
                 <th className="py-2.5 px-4">Status</th>
                 <th className="py-2.5 px-4">Stock</th>
+                <th className="py-2.5 px-4">Est. Days of Stock</th>
                 <th className="py-2.5 px-4">Health</th>
-                <th className="py-2.5 px-4 text-right">Adjust</th>
+                <th className="py-2.5 px-4 text-right print:hidden">Adjust</th>
+                <th className="py-2.5 px-4 text-right hidden print:table-cell">Counted</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#E8E0D5]/60">
               {products.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="py-8 px-4 text-center text-[#6B6B6B]">
+                  <td colSpan={7} className="py-8 px-4 text-center text-[#6B6B6B]">
                     No products found.
                   </td>
                 </tr>
               ) : (
                 products.map((product) => {
                   const qty = Number(product.stock_quantity || 0);
+                  const sold30d = Number(product.units_sold_30d || 0);
+                  const estDaysLabel =
+                    sold30d > 0 ? `~${Math.max(0, Math.round(qty / (sold30d / 30)))} days` : 'No sales yet';
                   const isOut = qty === 0;
                   const isLow = qty > 0 && qty <= lowStockThreshold;
                   const isEditing = adjustingId === product.id;
@@ -269,6 +314,14 @@ export default function AdminInventoryManager({
                         <td className="py-3 px-4 font-serif text-base font-bold text-[#5C3D1E] tabular-nums">
                           {qty}
                         </td>
+                        <td className="py-3 px-4 text-xs text-[#6B6B6B] tabular-nums">
+                          {estDaysLabel}
+                          {sold30d > 0 && (
+                            <span className="block text-[10px] text-[#6B6B6B]/80">
+                              {sold30d} sold / 30d
+                            </span>
+                          )}
+                        </td>
                         <td className="py-3 px-4">
                           {isOut ? (
                             <span className="inline-flex px-2 py-0.5 rounded-full text-[10px] font-semibold bg-red-100 text-red-800 uppercase tracking-wide">
@@ -284,12 +337,12 @@ export default function AdminInventoryManager({
                             </span>
                           )}
                         </td>
-                        <td className="py-3 px-4 text-right">
+                        <td className="py-3 px-4 text-right print:hidden">
                           {isEditing ? (
                             <button
                               type="button"
                               onClick={() => setAdjustingId(null)}
-                              className="px-2.5 py-1 rounded-md border border-[#E8E0D5] text-xs font-semibold text-[#5C3D1E] hover:bg-[#FAF4EA]"
+                              className="px-2.5 py-1 rounded-md border border-[#E8E0D5] text-xs font-semibold text-[#5C3D1E] hover:bg-[#FAF4EA] min-h-[36px]"
                             >
                               Cancel
                             </button>
@@ -297,17 +350,33 @@ export default function AdminInventoryManager({
                             <button
                               type="button"
                               onClick={() => openAdjust(product.id)}
-                              className="px-3 py-1.5 rounded-md bg-[#5C3D1E] text-[#FBF6EE] text-xs font-semibold hover:bg-[#3E2914] transition-colors"
+                              className="px-3 py-1.5 rounded-md bg-[#5C3D1E] text-[#FBF6EE] text-xs font-semibold hover:bg-[#3E2914] transition-colors min-h-[36px]"
                             >
                               Adjust Stock
                             </button>
                           )}
                         </td>
+                        <td className="py-3 px-4 text-right hidden print:table-cell">
+                          <span className="inline-block w-16 border-b border-[#5C3D1E]">&nbsp;</span>
+                        </td>
                       </tr>
 
                       {isEditing && (
-                        <tr className="bg-[#FAF4EA]/70">
-                          <td colSpan={5} className="p-4">
+                        <tr className="bg-[#FAF4EA]/70 print:hidden">
+                          <td colSpan={7} className="p-4 space-y-3">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-[11px] font-semibold text-[#5C3D1E]">Quick add:</span>
+                              {[10, 25, 50].map((inc) => (
+                                <button
+                                  key={inc}
+                                  type="button"
+                                  onClick={() => applyQuickDelta(inc)}
+                                  className="px-2.5 py-1 rounded-md border border-[#D4C5B3] bg-white text-xs font-semibold text-[#5C3D1E] hover:bg-[#F3EBDD] min-h-[36px]"
+                                >
+                                  +{inc}
+                                </button>
+                              ))}
+                            </div>
                             <div className="flex flex-col sm:flex-row sm:items-end gap-3">
                               <div className="sm:w-36">
                                 <label
@@ -367,9 +436,53 @@ export default function AdminInventoryManager({
       </section>
 
       {/* Inventory Movement Log */}
-      <section className="bg-white border border-[#E8E0D5] rounded-xl overflow-hidden shadow-xs">
-        <div className="px-5 py-3.5 border-b border-[#E8E0D5] bg-[#FAF4EA]">
-          <h2 className="font-serif text-lg font-bold text-[#5C3D1E]">Recent Stock Movements</h2>
+      <section className="bg-white border border-[#E8E0D5] rounded-xl overflow-hidden shadow-xs print:hidden">
+        <div className="px-5 py-3.5 border-b border-[#E8E0D5] bg-[#FAF4EA] flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div>
+            <h2 className="font-serif text-lg font-bold text-[#5C3D1E]">Recent Stock Movements</h2>
+            <p className="text-[11px] text-[#6B6B6B] tabular-nums">
+              Showing {filteredMovements.length} of {movements.length} movements
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2 items-center text-xs">
+            <select
+              aria-label="Filter movements by product"
+              value={movProductFilter}
+              onChange={(e) => setMovProductFilter(e.target.value)}
+              className="px-2.5 py-1.5 rounded-lg border border-[#D4C5B3] bg-white"
+            >
+              <option value="all">All products</option>
+              {products.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label="Filter movements by direction"
+              value={movDirFilter}
+              onChange={(e) => setMovDirFilter(e.target.value as 'all' | 'in' | 'out')}
+              className="px-2.5 py-1.5 rounded-lg border border-[#D4C5B3] bg-white"
+            >
+              <option value="all">In &amp; Out</option>
+              <option value="in">Stock in (+)</option>
+              <option value="out">Stock out (-)</option>
+            </select>
+            <input
+              type="date"
+              aria-label="Movement from date"
+              value={movDateFrom}
+              onChange={(e) => setMovDateFrom(e.target.value)}
+              className="px-2.5 py-1.5 rounded-lg border border-[#D4C5B3] bg-white"
+            />
+            <input
+              type="date"
+              aria-label="Movement to date"
+              value={movDateTo}
+              onChange={(e) => setMovDateTo(e.target.value)}
+              className="px-2.5 py-1.5 rounded-lg border border-[#D4C5B3] bg-white"
+            />
+          </div>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs min-w-[600px]">
@@ -383,16 +496,18 @@ export default function AdminInventoryManager({
               </tr>
             </thead>
             <tbody className="divide-y divide-[#E8E0D5]/60">
-              {movements.length === 0 ? (
+              {filteredMovements.length === 0 ? (
                 <tr>
                   <td colSpan={5} className="py-8 px-4 text-center text-[#6B6B6B]">
                     {movementsAvailable
-                      ? 'No stock adjustments recorded yet.'
+                      ? movements.length === 0
+                        ? 'No stock adjustments recorded yet.'
+                        : 'No stock movements match the selected filters.'
                       : 'Movement log will appear after applying the Part A schema migration.'}
                   </td>
                 </tr>
               ) : (
-                movements.map((mov) => (
+                filteredMovements.map((mov) => (
                   <tr key={mov.id} className="hover:bg-[#FAF4EA]/40">
                     <td className="py-2.5 px-4 whitespace-nowrap text-[#6B6B6B] tabular-nums">
                       {new Date(mov.created_at).toLocaleString('en-IN')}

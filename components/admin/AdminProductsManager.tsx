@@ -45,6 +45,30 @@ interface AdminProductsManagerProps {
   initialError?: string | null;
 }
 
+function getProductReadinessGaps(p: AdminProduct): string[] {
+  const gaps: string[] = [];
+  if (!p.tax_verified) gaps.push('Tax unverified');
+  if (!p.mfg_lic_no || !String(p.mfg_lic_no).trim()) gaps.push('Mfg lic no');
+  if (!p.size || !String(p.size).trim()) gaps.push('Size');
+  if (!p.full_ingredients || !String(p.full_ingredients).trim()) gaps.push('Ingredients');
+
+  let imageCount = 0;
+  if (Array.isArray(p.images)) {
+    imageCount = p.images.length;
+  } else if (typeof p.images === 'string' && p.images.trim()) {
+    try {
+      const parsed = JSON.parse(p.images);
+      if (Array.isArray(parsed)) imageCount = parsed.length;
+    } catch {
+      imageCount = 0;
+    }
+  }
+  if (imageCount === 0 && (!p.image_url || !p.image_url.trim())) {
+    gaps.push('Images');
+  }
+  return gaps;
+}
+
 export default function AdminProductsManager({
   initialProducts,
   initialError = null,
@@ -111,6 +135,7 @@ export default function AdminProductsManager({
   const activeCount = products.filter((p) => p.is_active).length;
   const inactiveCount = totalCount - activeCount;
   const totalStock = products.reduce((acc, p) => acc + (Number(p.stock_quantity) || 0), 0);
+  const filteredStock = filteredProducts.reduce((acc, p) => acc + (Number(p.stock_quantity) || 0), 0);
 
   // Handle Image Upload (for Add Product modal)
   const handleFileUpload = async (file: File) => {
@@ -376,6 +401,10 @@ export default function AdminProductsManager({
             <option value="unpublished">Unpublished Only</option>
           </select>
         </div>
+
+        <span className="text-xs font-medium text-[#5C3D1E] tabular-nums shrink-0 md:text-right">
+          Showing {filteredProducts.length} of {totalCount} products &middot; {filteredStock.toLocaleString('en-IN')} units
+        </span>
       </div>
 
       {/* Products Table */}
@@ -389,6 +418,7 @@ export default function AdminProductsManager({
                 <th className="py-3 px-4">Price &bull; MRP</th>
                 <th className="py-3 px-4">Stock</th>
                 <th className="py-3 px-4">HSN &bull; GST</th>
+                <th className="py-3 px-4">Readiness</th>
                 <th className="py-3 px-4">Storefront Status</th>
                 <th className="py-3 px-4 text-right">Actions</th>
               </tr>
@@ -396,13 +426,14 @@ export default function AdminProductsManager({
             <tbody className="divide-y divide-[#E8E0D5]/60">
               {filteredProducts.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-8 text-center text-sm text-[#6B6B6B]">
+                  <td colSpan={8} className="py-8 text-center text-sm text-[#6B6B6B]">
                     No formulations match the current search filter.
                   </td>
                 </tr>
               ) : (
                 filteredProducts.map((p) => {
                   const discount = p.mrp > p.price ? Math.round(((p.mrp - p.price) / p.mrp) * 100) : 0;
+                  const readinessGaps = getProductReadinessGaps(p);
                   return (
                     <tr key={p.id} className="hover:bg-[#FAF4EA]/50 transition-colors">
                       {/* Name & Thumbnail */}
@@ -459,10 +490,39 @@ export default function AdminProductsManager({
                       <td className="py-3.5 px-4">
                         <div className="font-mono text-[#1A1A1A] text-xs">HSN {p.hsn_code}</div>
                         <div className="text-[11px] text-[#6B6B6B]">{p.tax_rate}% GST</div>
-                        {!p.tax_verified && (
-                          <span className="mt-1 inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-100 text-amber-900 border border-amber-200">
-                            Tax unverified
+                      </td>
+
+                      {/* Readiness */}
+                      <td className="py-3.5 px-4">
+                        {readinessGaps.length === 0 ? (
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#3A7D44]/10 text-[#285730]">
+                            Complete
                           </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(p)}
+                            title={`Missing: ${readinessGaps.join(', ')}. Click to edit.`}
+                            className="flex flex-wrap gap-1 text-left max-w-[180px] group"
+                          >
+                            {readinessGaps.slice(0, 2).map((gap) => (
+                              <span
+                                key={gap}
+                                className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold border group-hover:opacity-80 ${
+                                  gap === 'Tax unverified'
+                                    ? 'bg-amber-100 text-amber-900 border-amber-200'
+                                    : 'bg-[#FAF4EA] text-[#5C3D1E] border-[#E8E0D5]'
+                                }`}
+                              >
+                                {gap}
+                              </span>
+                            ))}
+                            {readinessGaps.length > 2 && (
+                              <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-[#E8E0D5] text-[#5C3D1E]">
+                                +{readinessGaps.length - 2}
+                              </span>
+                            )}
+                          </button>
                         )}
                       </td>
 

@@ -8,16 +8,40 @@ const PAGE_SIZE = 20;
 
 export const instant = false;
 
-export default async function AdminAuditPage() {
+interface AdminAuditPageProps {
+  searchParams: Promise<{ action?: string; entity_type?: string }>;
+}
+
+export default async function AdminAuditPage({ searchParams }: AdminAuditPageProps) {
   await requireAdmin();
+
+  const sp = await searchParams;
+  const initialAction = typeof sp?.action === 'string' ? sp.action.trim().slice(0, 80) : '';
+  const initialEntity = typeof sp?.entity_type === 'string' ? sp.entity_type.trim().slice(0, 80) : '';
 
   let logs: AuditLogRow[] = [];
   let total = 0;
   let loadError: string | null = null;
 
+  const conditions: string[] = [];
+  const params: unknown[] = [];
+  let idx = 1;
+  if (initialAction) {
+    conditions.push(`action ILIKE $${idx}`);
+    params.push(`%${initialAction}%`);
+    idx++;
+  }
+  if (initialEntity) {
+    conditions.push(`entity_type = $${idx}`);
+    params.push(initialEntity);
+    idx++;
+  }
+  const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+
   try {
     const countRes = await queryDb<{ total: number }>(
-      `SELECT COUNT(*)::int AS total FROM public.audit_logs;`
+      `SELECT COUNT(*)::int AS total FROM public.audit_logs ${whereClause};`,
+      params
     );
     total = countRes.rows[0]?.total ?? 0;
 
@@ -34,9 +58,10 @@ export default async function AdminAuditPage() {
     }>(
       `SELECT id, admin_id, action, entity_type, entity_id, old_value, new_value, ip, created_at
        FROM public.audit_logs
+       ${whereClause}
        ORDER BY created_at DESC
-       LIMIT $1 OFFSET 0;`,
-      [PAGE_SIZE]
+       LIMIT $${idx} OFFSET 0;`,
+      [...params, PAGE_SIZE]
     );
 
     logs = listRes.rows.map((row) => ({
@@ -61,6 +86,8 @@ export default async function AdminAuditPage() {
       initialLogs={logs}
       initialTotal={total}
       pageSize={PAGE_SIZE}
+      initialAction={initialAction}
+      initialEntity={initialEntity}
       initialError={loadError}
     />
   );
