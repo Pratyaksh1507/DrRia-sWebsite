@@ -14,6 +14,11 @@ import {
 import { createClient } from '@/lib/supabase/client';
 import LoginForm from '@/components/auth/LoginForm';
 import { calculateGstBreakdown } from '@/lib/gst';
+import { isPaymentMethodEnabled } from '@/lib/payment-methods';
+
+// TODO (pending client decision): COD approval workflow and RTO/refund rules are not finalized.
+// Defaults strictly to false (online only). Server enforces PAYMENT_METHODS independently.
+const COD_ENABLED = isPaymentMethodEnabled('cod', process.env.NEXT_PUBLIC_PAYMENT_METHODS);
 
 interface SavedAddress {
   id: string;
@@ -768,24 +773,26 @@ export default function CheckoutPage() {
                     </div>
                   </label>
 
-                  <label className="flex items-center gap-3 p-4 rounded-xl border border-[#E8E0D5] cursor-pointer hover:bg-[#FDFBF7] has-checked:border-[#5C3D1E] has-checked:bg-[#FAF5EA]">
-                    <input
-                      type="radio"
-                      name="paymentMethod"
-                      value="cod"
-                      checked={formData.paymentMethod === 'cod'}
-                      onChange={handleInputChange}
-                      className="text-[#5C3D1E] focus:ring-[#5C3D1E]"
-                    />
-                    <div className="flex-1">
-                      <span className="block text-sm font-bold text-[#1A1A1A]">
-                        Cash on Delivery (COD)
-                      </span>
-                      <span className="block text-xs text-[#6B6B6B]">
-                        Pay cash directly to the express courier when your package arrives.
-                      </span>
-                    </div>
-                  </label>
+                  {COD_ENABLED && (
+                    <label className="flex items-center gap-3 p-4 rounded-xl border border-[#E8E0D5] cursor-pointer hover:bg-[#FDFBF7] has-checked:border-[#5C3D1E] has-checked:bg-[#FAF5EA]">
+                      <input
+                        type="radio"
+                        name="paymentMethod"
+                        value="cod"
+                        checked={formData.paymentMethod === 'cod'}
+                        onChange={handleInputChange}
+                        className="text-[#5C3D1E] focus:ring-[#5C3D1E]"
+                      />
+                      <div className="flex-1">
+                        <span className="block text-sm font-bold text-[#1A1A1A]">
+                          Cash on Delivery (COD)
+                        </span>
+                        <span className="block text-xs text-[#6B6B6B]">
+                          Pay cash directly to the express courier when your package arrives.
+                        </span>
+                      </div>
+                    </label>
+                  )}
                 </div>
               </div>
 

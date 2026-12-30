@@ -85,15 +85,21 @@ export function verifyRazorpayWebhookSignature({
 
 /**
  * Validates payment gateway status, amount in paise, and currency against order total.
+ * Prefers authoritative `orderTotalPaise` when provided; falls back to legacy `orderTotalRupees * 100`.
  */
 export function verifyPaymentCapturedAndAmount({
   payment,
+  orderTotalPaise,
   orderTotalRupees,
 }: {
   payment: GatewayPaymentEntity;
-  orderTotalRupees: number;
+  orderTotalPaise?: number | null;
+  orderTotalRupees?: number;
 }): VerificationResult {
-  const expectedAmountPaise = Math.round(orderTotalRupees * 100);
+  const expectedAmountPaise =
+    typeof orderTotalPaise === 'number' && Number.isSafeInteger(orderTotalPaise) && orderTotalPaise > 0
+      ? orderTotalPaise
+      : Math.round((orderTotalRupees ?? 0) * 100);
 
   if (payment.status !== 'captured') {
     return {

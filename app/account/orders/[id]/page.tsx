@@ -4,6 +4,8 @@ import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { connection } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
+import { describeOrderStatusesForCustomer } from '@/lib/order-status';
+import { formatPaiseINR } from '@/lib/money';
 
 interface CustomerOrderItem {
   id?: string;
@@ -97,6 +99,24 @@ async function OrderDetailContent({ params }: OrderDetailPageProps) {
 
   const address = order.address_snapshot || {};
   const items = order.order_items || [];
+  const statusSummary = describeOrderStatusesForCustomer(order);
+  const displayOrderRef = order.order_number || order.id;
+  const subtotalDisplay =
+    typeof order.subtotal_paise === 'number' && order.subtotal_paise > 0
+      ? formatPaiseINR(order.subtotal_paise)
+      : `₹${order.subtotal.toLocaleString('en-IN')}`;
+  const shippingDisplay =
+    typeof order.shipping_paise === 'number'
+      ? order.shipping_paise === 0
+        ? 'Free (Standard Pan-India)'
+        : formatPaiseINR(order.shipping_paise)
+      : order.shipping === 0
+      ? 'Free (Standard Pan-India)'
+      : `₹${order.shipping}`;
+  const totalDisplay =
+    typeof order.total_paise === 'number' && order.total_paise > 0
+      ? formatPaiseINR(order.total_paise)
+      : `₹${order.total.toLocaleString('en-IN')}`;
 
   // Determine shipment timeline progress
   const timelineSteps = [
@@ -104,17 +124,19 @@ async function OrderDetailContent({ params }: OrderDetailPageProps) {
     {
       key: 'processing',
       label: 'Packed & Ready',
-      done: ['processing', 'shipped', 'delivered'].includes(order.status),
+      done: ['processing', 'packed', 'shipped', 'delivered'].includes(
+        statusSummary.state.fulfilment_status
+      ),
     },
     {
       key: 'shipped',
       label: 'In Transit',
-      done: ['shipped', 'delivered'].includes(order.status),
+      done: ['shipped', 'delivered'].includes(statusSummary.state.fulfilment_status),
     },
     {
       key: 'delivered',
       label: 'Delivered',
-      done: order.status === 'delivered',
+      done: statusSummary.state.fulfilment_status === 'delivered',
     },
   ];
 
@@ -143,18 +165,25 @@ async function OrderDetailContent({ params }: OrderDetailPageProps) {
           <span className="text-xs font-semibold tracking-widest uppercase text-[#C9952A]">
             Order Confirmation
           </span>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             <h1 className="font-serif text-2xl sm:text-3xl font-bold text-[#3E2914]">
-              #{order.id}
+              #{displayOrderRef}
             </h1>
             <span
-              className={`px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider border ${getStatusBadge(
-                order.status
+              className={`px-3 py-1 rounded-full text-xs font-bold tracking-wide border ${getStatusBadge(
+                statusSummary.state.status
               )}`}
             >
-              {order.status}
+              {statusSummary.headline}
             </span>
           </div>
+          <p className="text-xs text-[#6B6B6B]">
+            Payment: <span className="text-[#1A1A1A] font-medium">{statusSummary.paymentLabel}</span>
+            {' · '}
+            Confirmation: <span className="text-[#1A1A1A] font-medium">{statusSummary.approvalLabel}</span>
+            {' · '}
+            Delivery: <span className="text-[#1A1A1A] font-medium">{statusSummary.fulfilmentLabel}</span>
+          </p>
           <p className="text-xs sm:text-sm text-[#6B6B6B]">
             Placed on{' '}
             {new Date(order.created_at).toLocaleDateString('en-IN', {
@@ -308,17 +337,15 @@ async function OrderDetailContent({ params }: OrderDetailPageProps) {
         <div className="pt-4 border-t border-[#F3EBDD] space-y-2 text-xs">
           <div className="flex justify-between text-[#6B6B6B]">
             <span>Subtotal</span>
-            <span>₹{order.subtotal.toLocaleString('en-IN')}</span>
+            <span>{subtotalDisplay}</span>
           </div>
           <div className="flex justify-between text-[#6B6B6B]">
             <span>Delivery Charges</span>
-            <span className="text-[#3A7D44] font-medium">
-              {order.shipping === 0 ? 'Free (Standard Pan-India)' : `₹${order.shipping}`}
-            </span>
+            <span className="text-[#3A7D44] font-medium">{shippingDisplay}</span>
           </div>
           <div className="flex justify-between text-base font-bold text-[#1A1A1A] pt-3 border-t border-[#F3EBDD]">
             <span>Total Paid</span>
-            <span className="text-[#5C3D1E]">₹{order.total.toLocaleString('en-IN')}</span>
+            <span className="text-[#5C3D1E]">{totalDisplay}</span>
           </div>
         </div>
       </div>
@@ -349,8 +376,20 @@ async function OrderDetailContent({ params }: OrderDetailPageProps) {
           <div className="text-xs text-[#4A4A4A] space-y-2 leading-relaxed">
             <div>
               <span className="text-[#6B6B6B]">Payment Status: </span>
-              <span className="font-semibold uppercase text-[#3A7D44]">
-                {order.status === 'paid' ? 'Verified Online Payment' : order.status}
+              <span className="font-semibold text-[#3A7D44]">
+                {statusSummary.paymentLabel}
+              </span>
+            </div>
+            <div>
+              <span className="text-[#6B6B6B]">Order Confirmation: </span>
+              <span className="font-semibold text-[#1A1A1A]">
+                {statusSummary.approvalLabel}
+              </span>
+            </div>
+            <div>
+              <span className="text-[#6B6B6B]">Delivery Status: </span>
+              <span className="font-semibold text-[#1A1A1A]">
+                {statusSummary.fulfilmentLabel}
               </span>
             </div>
             {order.razorpay_payment_id && (

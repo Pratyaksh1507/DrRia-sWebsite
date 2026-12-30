@@ -1,73 +1,63 @@
 import 'server-only';
 import { queryDb } from '@/lib/db';
-import { createAdminClient } from '@/lib/supabase/admin';
 
 export interface StockAdjustmentItem {
   slug: string;
   quantity: number;
 }
 
+export interface StockDecrementResult {
+  success: boolean;
+  updated: number;
+  shortages: StockAdjustmentItem[];
+}
+
 /**
- * Decrements product stock quantities upon confirmed order placement or payment capture.
- * Storefront availability (inStock) is derived from stock_quantity > 0 && is_active.
+ * Single conditional stock decrement after payment confirmation.
+ * Runs `stock_quantity = stock_quantity - $1 WHERE stock_quantity >= $1` so stock
+ * can NEVER go negative under concurrency.
+ * Items that affect 0 rows are reported in `shortages` for durable audit logging
+ * (`stock_shortage_after_payment`) and manual admin review.
+ *
+ * TODO (Phase 3B): Wire short-lived `public.inventory_reservations` holds at checkout
+ * so stock is reserved before payment capture.
  */
 export async function decrementProductStock(
   items: StockAdjustmentItem[]
-): Promise<{ success: boolean; updated: number }> {
+): Promise<StockDecrementResult> {
   if (!items || items.length === 0) {
-    return { success: true, updated: 0 };
+    return { success: true, updated: 0, shortages: [] };
   }
 
   let updatedCount = 0;
+  const shortages: StockAdjustmentItem[] = [];
 
-  // 1. Try atomic PostgreSQL direct query via queryDb pool
-  try {
-    for (const item of items) {
-      if (item.quantity <= 0) continue;
+  for (const item of items) {
+    if (!Number.isInteger(item.quantity) || item.quantity <= 0) continue;
+    try {
       const res = await queryDb(
         `UPDATE public.products
-         SET stock_quantity = GREATEST(0, stock_quantity - $1),
+         SET stock_quantity = stock_quantity - $1,
              updated_at = NOW()
-         WHERE slug = $2;`,
+         WHERE slug = $2
+           AND stock_quantity >= $1
+         RETURNING id, stock_quantity;`,
         [item.quantity, item.slug]
       );
       if (res.rowCount && res.rowCount > 0) {
         updatedCount += res.rowCount;
+      } else {
+        shortages.push({ slug: item.slug, quantity: item.quantity });
       }
+    } catch (dbErr) {
+      console.error('[Inventory] Conditional stock decrement failed:', dbErr);
+      shortages.push({ slug: item.slug, quantity: item.quantity });
     }
-    return { success: true, updated: updatedCount };
-  } catch (dbErr) {
-    console.warn('[Inventory] Direct queryDb stock decrement unavailable, falling back to Supabase API:', dbErr);
   }
 
-  // 2. Fallback via Supabase Admin Client
-  try {
-    const adminSupabase = createAdminClient();
-    for (const item of items) {
-      if (item.quantity <= 0) continue;
-
-      const { data: product } = await adminSupabase
-        .from('products')
-        .select('id, stock_quantity')
-        .eq('slug', item.slug)
-        .single();
-
-      if (product) {
-        const newStock = Math.max(0, (product.stock_quantity ?? 0) - item.quantity);
-        await adminSupabase
-          .from('products')
-          .update({
-            stock_quantity: newStock,
-            updated_at: new Date().toISOString(),
-          })
-          .eq('id', product.id);
-
-        updatedCount += 1;
-      }
-    }
-    return { success: true, updated: updatedCount };
-  } catch (apiErr) {
-    console.error('[Inventory] Failed to update stock via fallback Supabase client:', apiErr);
-    return { success: false, updated: updatedCount };
-  }
+  return {
+    success: shortages.length === 0,
+    updated: updatedCount,
+    shortages,
+  };
 }

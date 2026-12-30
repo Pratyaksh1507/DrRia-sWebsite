@@ -1,4 +1,10 @@
-import { calculateGstBreakdown } from './gst.ts';
+import {
+  rupeesToPaise,
+  paiseToWholeRupees,
+  multiplyUnitPaise,
+  computeShippingPaise,
+} from './money.ts';
+import type { PaymentMethod } from './payment-methods.ts';
 
 export interface OrderAddressInput {
   name: string;
@@ -16,41 +22,46 @@ export interface OrderItemInput {
 }
 
 export interface CatalogueProductRecord {
+  id?: string;
   slug: string;
   name: string;
-  price: number;
+  price: number; // products.price stays in whole rupees; converted at boundary via rupeesToPaise()
+  mrp?: number; // products.mrp stays in whole rupees; converted at boundary via rupeesToPaise()
+  hsnCode?: string;
   isActive?: boolean;
   inStock: boolean;
   stockQuantity?: number;
-}
-
-export interface CouponRecord {
-  id: string;
-  code: string;
-  discount_type: 'percentage' | 'flat';
-  discount_value: number;
-  min_order_value: number;
-  max_discount: number | null;
-  usage_limit: number | null;
-  times_used: number;
-  is_active: boolean;
-  starts_at: string;
-  expires_at: string | null;
 }
 
 export interface ExistingOrderRecord {
   id: string;
   razorpay_order_id: string | null;
   total: number;
+  total_paise?: number | null;
 }
 
 export interface OrderInsertRecord {
   id: string;
   user_id: string;
+  // Legacy synced fields (deprecated in Phase 3A)
   status: 'pending';
   subtotal: number;
   shipping: number;
   total: number;
+  // Phase 3A authoritative paise & 3-axis status columns
+  subtotal_paise: number;
+  discount_paise: number;
+  shipping_paise: number;
+  taxable_paise: number;
+  cgst_paise: number;
+  sgst_paise: number;
+  igst_paise: number;
+  total_paise: number;
+  payment_status: 'pending';
+  approval_status: 'pending';
+  fulfilment_status: 'not_started';
+  coupon_snapshot: null;
+  place_of_supply_state: string;
   address_snapshot: OrderAddressInput;
   razorpay_order_id: string | null;
   idempotency_key: string | null;
@@ -58,20 +69,42 @@ export interface OrderInsertRecord {
 
 export interface OrderItemInsertRecord {
   order_id: string;
+  product_id?: string | null;
   product_slug: string;
   product_name: string;
-  unit_price: number;
   quantity: number;
-  tax_rate: number;
-  hsn_code: string;
+  hsn_code: string | null;
+  gst_rate_at_purchase: null; // TODO (Phase 3B): populate only after tax_verified = true
+  // Legacy synced fields (deprecated in Phase 3A)
+  unit_price: number;
+  tax_rate: null;
   taxable_amount: number;
   tax_amount: number;
   discount_amount: number;
   total_amount: number;
+  // Phase 3A authoritative paise snapshot columns
+  mrp_paise: number;
+  unit_price_paise: number;
+  taxable_paise: number;
+  cgst_paise: number;
+  sgst_paise: number;
+  igst_paise: number;
+  line_total_paise: number;
+}
+
+export interface ShippingSettings {
+  shipping_flat_paise: number;
+  free_shipping_threshold_paise: number;
 }
 
 export interface OrderIntakeDeps {
   isProduction: boolean;
+  /** True only when NODE_ENV === 'development' && !process.env.VERCEL */
+  allowDevMockGateway?: boolean;
+  /** Driven by PAYMENT_METHODS env config (defaults to false — online only) */
+  codEnabled?: boolean;
+  /** Shipping rules read server-side from public.app_settings */
+  shippingSettings?: ShippingSettings;
   razorpayKeyId?: string;
   razorpayKeySecret?: string;
   catalogue: {
@@ -81,15 +114,6 @@ export interface OrderIntakeDeps {
     findByIdempotencyKey(key: string, userId: string): Promise<ExistingOrderRecord | null>;
     insertOrder(record: OrderInsertRecord): Promise<{ error: unknown | null }>;
     insertOrderItems(records: OrderItemInsertRecord[]): Promise<{ error: unknown | null }>;
-    findActiveCoupon(code: string): Promise<CouponRecord | null>;
-    hasUserRedeemedCoupon(couponId: string, userId: string): Promise<boolean>;
-    recordCouponRedemption(input: {
-      couponId: string;
-      orderId: string;
-      userId: string;
-      discountAmount: number;
-      currentTimesUsed: number;
-    }): Promise<void>;
   };
   payments: {
     createGatewayOrder(input: {
@@ -118,17 +142,19 @@ export interface CreateOrderInput {
   userEmail?: string | null;
   items: OrderItemInput[];
   address: OrderAddressInput;
-  paymentMethod: 'online' | 'cod';
+  paymentMethod: PaymentMethod;
   idempotencyKey?: string;
-  couponCode?: string;
 }
 
 export interface CreateOrderSuccessData {
   orderId: string;
   razorpayOrderId: string | null;
-  amount: number;
+  amount: number; // integer paise
   currency: 'INR';
-  subtotal?: number;
+  subtotalPaise?: number;
+  shippingPaise?: number;
+  totalPaise?: number;
+  subtotal?: number; // legacy rupee convenience
   discount?: number;
   total?: number;
   keyId?: string;
@@ -140,61 +166,94 @@ export type CreateOrderResult =
   | { ok: false; status: 400 | 409 | 500 | 503; error: string };
 
 /**
- * Deep Order Intake module.
- * Enforces authoritative pricing, aggregate stock checks, production fail-closed
- * payment gateway handling, durable persistence before side effects, and
- * non-exhaustion of coupons on pending unpaid online orders.
+ * Deep Order Intake module (Phase 3A).
+ * - Prices, active flag, HSN, MRP, and stock come strictly from the database.
+ * - Shipping is computed server-side from app_settings in integer paise.
+ * - GST and coupons are deliberately NOT computed/stored yet (left 0 / null — TODO Phase 3B).
+ * - COD is refused unless PAYMENT_METHODS explicitly includes "cod".
+ * - Missing Razorpay credentials return 503 with zero DB order created (mock path allowed
+ *   ONLY when NODE_ENV === 'development' && !process.env.VERCEL).
  */
 export async function createOrder(
   input: CreateOrderInput,
   deps: OrderIntakeDeps
 ): Promise<CreateOrderResult> {
-  const { userId, userEmail, items, address, paymentMethod, idempotencyKey, couponCode } = input;
-  const rzpKey = deps.razorpayKeyId;
-  const rzpSecret = deps.razorpayKeySecret;
+  const { userId, userEmail, items, address, paymentMethod, idempotencyKey } = input;
+
+  // 0. Enforce PAYMENT_METHODS config on server
+  if (paymentMethod === 'cod' && !deps.codEnabled) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'Cash on Delivery is not available right now. Please pay online.',
+    };
+  }
+
+  const rzpKey = deps.razorpayKeyId?.trim();
+  const rzpSecret = deps.razorpayKeySecret?.trim();
   const hasValidRzpCreds = Boolean(
     rzpKey &&
       rzpSecret &&
       !rzpKey.includes('placeholder') &&
       !rzpSecret.includes('placeholder')
   );
+  const canMockGateway = Boolean(deps.allowDevMockGateway && !deps.isProduction);
 
   // 1. Idempotency replay derives payment mode from stored order state
   if (idempotencyKey) {
     const existingOrder = await deps.orders.findByIdempotencyKey(idempotencyKey, userId);
     if (existingOrder) {
       const existingIsCod = !existingOrder.razorpay_order_id;
-      if (!existingIsCod && deps.isProduction && (!rzpKey || rzpKey.includes('placeholder'))) {
+      if (!existingIsCod && !hasValidRzpCreds && !canMockGateway) {
         return {
           ok: false,
           status: 503,
-          error: 'Payment gateway configuration is temporarily unavailable.',
+          error: 'Online payments are temporarily unavailable. Please try again later.',
         };
       }
+      const existingPaise =
+        typeof existingOrder.total_paise === 'number' && existingOrder.total_paise > 0
+          ? existingOrder.total_paise
+          : rupeesToPaise(existingOrder.total);
+
       return {
         ok: true,
         status: 200,
         data: {
           orderId: existingOrder.id,
           razorpayOrderId: existingOrder.razorpay_order_id,
-          amount: existingOrder.total * 100,
+          amount: existingPaise,
+          totalPaise: existingPaise,
           currency: 'INR',
-          keyId: existingIsCod ? undefined : rzpKey || 'rzp_test_placeholder',
+          keyId: existingIsCod ? undefined : rzpKey,
           isCod: existingIsCod,
         },
       };
     }
   }
 
-  // 2. Authoritative server-side pricing and aggregate stock validation
-  let subtotal = 0;
+  // 2. Fail closed BEFORE creating any DB order when online gateway keys are absent
+  if (paymentMethod === 'online' && !hasValidRzpCreds && !canMockGateway) {
+    return {
+      ok: false,
+      status: 503,
+      error: 'Online payments are temporarily unavailable. Please try again later.',
+    };
+  }
+
+  // 3. Authoritative server-side pricing (converted rupee -> integer paise at boundary) & stock check
+  let subtotalPaise = 0;
   const requestedQtyBySlug = new Map<string, number>();
   const productCache = new Map<string, CatalogueProductRecord>();
   const validatedItems: Array<{
+    productId: string | null;
     slug: string;
     name: string;
-    unitPrice: number;
+    unitPricePaise: number;
+    mrpPaise: number;
+    hsnCode: string | null;
     quantity: number;
+    lineTotalPaise: number;
   }> = [];
 
   for (const item of items) {
@@ -221,95 +280,86 @@ export async function createOrder(
     }
     requestedQtyBySlug.set(product.slug, totalRequested);
 
-    subtotal += product.price * item.quantity;
+    // Boundary conversion: products.price & mrp are stored in whole rupees for now
+    const unitPricePaise = rupeesToPaise(product.price);
+    const mrpPaise = rupeesToPaise(product.mrp != null ? product.mrp : product.price);
+    const lineTotalPaise = multiplyUnitPaise(unitPricePaise, item.quantity);
+
+    subtotalPaise += lineTotalPaise;
     validatedItems.push({
+      productId: product.id ?? null,
       slug: product.slug,
       name: product.name,
-      unitPrice: product.price,
+      unitPricePaise,
+      mrpPaise,
+      hsnCode: product.hsnCode?.trim() || null,
       quantity: item.quantity,
+      lineTotalPaise,
     });
   }
 
-  // 3. Authoritative coupon validation (discount computed here; unpaid online orders do NOT consume usage)
-  let discountAmount = 0;
-  let appliedCoupon: CouponRecord | null = null;
+  // 4. Server-side shipping from app_settings.
+  // TODO (Phase 3B): Compute GST (CGST/SGST/IGST) only after tax_verified = true and apply coupons.
+  const shippingSettings = deps.shippingSettings ?? {
+    shipping_flat_paise: 0,
+    free_shipping_threshold_paise: 0,
+  };
+  const shippingPaise = computeShippingPaise(subtotalPaise, shippingSettings);
+  const discountPaise = 0; // TODO (Phase 3B): coupon discount
+  const totalPaise = Math.max(0, subtotalPaise - discountPaise + shippingPaise);
 
-  if (couponCode && couponCode.trim()) {
-    try {
-      const coupon = await deps.orders.findActiveCoupon(couponCode.trim());
-      const now = new Date();
-      if (
-        coupon &&
-        (!coupon.starts_at || new Date(coupon.starts_at) <= now) &&
-        (!coupon.expires_at || new Date(coupon.expires_at) >= now) &&
-        (!coupon.usage_limit || coupon.times_used < coupon.usage_limit) &&
-        (!coupon.min_order_value || subtotal >= coupon.min_order_value)
-      ) {
-        const alreadyUsed = await deps.orders.hasUserRedeemedCoupon(coupon.id, userId);
-        if (!alreadyUsed) {
-          if (coupon.discount_type === 'percentage') {
-            discountAmount = Math.round((subtotal * coupon.discount_value) / 100);
-            if (coupon.max_discount && discountAmount > coupon.max_discount) {
-              discountAmount = coupon.max_discount;
-            }
-          } else {
-            discountAmount = Math.min(coupon.discount_value, subtotal);
-          }
-          appliedCoupon = coupon;
-        }
-      }
-    } catch (couponErr) {
-      console.warn('[Order Intake] Coupon validation warning:', couponErr);
-    }
-  }
+  const legacySubtotal = paiseToWholeRupees(subtotalPaise);
+  const legacyShipping = paiseToWholeRupees(shippingPaise);
+  const legacyTotal = paiseToWholeRupees(totalPaise);
 
-  const shipping = 0;
-  const total = Math.max(0, subtotal - discountAmount + shipping);
   const randomSuffix = Math.random().toString(36).substring(2, 6).toUpperCase();
   const orderId = `DRRIA-${Date.now().toString(36).toUpperCase()}-${randomSuffix}`;
 
-  // 4. Gateway order creation (fail closed in production)
+  // 5. Gateway order creation (fail closed unless explicitly in local non-Vercel dev mock mode)
   let razorpayOrderId: string | null = null;
   if (paymentMethod === 'online') {
     if (!hasValidRzpCreds) {
-      if (deps.isProduction) {
-        return {
-          ok: false,
-          status: 503,
-          error: 'Online payments are temporarily unavailable. Please try again later.',
-        };
-      }
-      razorpayOrderId = `order_${Math.random().toString(36).substring(2, 12)}`;
+      // Only reachable when canMockGateway === true (NODE_ENV === 'development' && !VERCEL)
+      razorpayOrderId = `order_dev_${Math.random().toString(36).substring(2, 12)}`;
     } else {
       const gatewayResult = await deps.payments.createGatewayOrder({
-        amountPaise: total * 100,
+        amountPaise: totalPaise,
         currency: 'INR',
         receipt: orderId,
       });
 
       if (!gatewayResult.ok) {
-        if (deps.isProduction) {
-          return {
-            ok: false,
-            status: 503,
-            error: 'Could not initialize payment with our payment gateway. Please try again.',
-          };
-        }
-        razorpayOrderId = `order_${Math.random().toString(36).substring(2, 12)}`;
-      } else {
-        razorpayOrderId = gatewayResult.id;
+        return {
+          ok: false,
+          status: 503,
+          error: 'Could not initialize payment with our payment gateway. Please try again.',
+        };
       }
+      razorpayOrderId = gatewayResult.id;
     }
   }
 
-  // 5. Persist order and items before ANY side effects (fail closed on DB errors)
+  // 6. Persist order and item snapshots before ANY side effects (fail closed on DB errors)
   const { error: orderError } = await deps.orders.insertOrder({
     id: orderId,
     user_id: userId,
     status: 'pending',
-    subtotal,
-    shipping,
-    total,
+    subtotal: legacySubtotal,
+    shipping: legacyShipping,
+    total: legacyTotal,
+    subtotal_paise: subtotalPaise,
+    discount_paise: 0,
+    shipping_paise: shippingPaise,
+    taxable_paise: 0, // TODO (Phase 3B)
+    cgst_paise: 0, // TODO (Phase 3B)
+    sgst_paise: 0, // TODO (Phase 3B)
+    igst_paise: 0, // TODO (Phase 3B)
+    total_paise: totalPaise,
+    payment_status: 'pending',
+    approval_status: 'pending',
+    fulfilment_status: 'not_started',
+    coupon_snapshot: null, // TODO (Phase 3B)
+    place_of_supply_state: address.state.trim(),
     address_snapshot: address,
     razorpay_order_id: razorpayOrderId,
     idempotency_key: idempotencyKey || null,
@@ -324,23 +374,30 @@ export async function createOrder(
     };
   }
 
-  const itemsToInsert: OrderItemInsertRecord[] = validatedItems.map((item) => {
-    const itemGross = item.unitPrice * item.quantity;
-    const gst = calculateGstBreakdown(itemGross, address.state);
-    return {
-      order_id: orderId,
-      product_slug: item.slug,
-      product_name: item.name,
-      unit_price: item.unitPrice,
-      quantity: item.quantity,
-      tax_rate: gst.ratePercent,
-      hsn_code: gst.hsnCode,
-      taxable_amount: Math.round(gst.taxableAmount),
-      tax_amount: Math.round(gst.totalTax),
-      discount_amount: 0,
-      total_amount: itemGross,
-    };
-  });
+  const itemsToInsert: OrderItemInsertRecord[] = validatedItems.map((item) => ({
+    order_id: orderId,
+    product_id: item.productId,
+    product_slug: item.slug,
+    product_name: item.name,
+    quantity: item.quantity,
+    hsn_code: item.hsnCode,
+    gst_rate_at_purchase: null, // TODO (Phase 3B): populate only after tax verification
+    // Legacy rupee snapshot columns (deprecated)
+    unit_price: paiseToWholeRupees(item.unitPricePaise),
+    tax_rate: null,
+    taxable_amount: 0,
+    tax_amount: 0,
+    discount_amount: 0,
+    total_amount: paiseToWholeRupees(item.lineTotalPaise),
+    // Authoritative integer-paise snapshot columns
+    mrp_paise: item.mrpPaise,
+    unit_price_paise: item.unitPricePaise,
+    taxable_paise: 0, // TODO (Phase 3B)
+    cgst_paise: 0, // TODO (Phase 3B)
+    sgst_paise: 0, // TODO (Phase 3B)
+    igst_paise: 0, // TODO (Phase 3B)
+    line_total_paise: item.lineTotalPaise,
+  }));
 
   const { error: itemsError } = await deps.orders.insertOrderItems(itemsToInsert);
   if (itemsError) {
@@ -352,23 +409,9 @@ export async function createOrder(
     };
   }
 
-  // 6. Side effects only after durable persistence.
-  // Pending online orders must NOT consume coupon limits before payment verification/capture.
+  // 7. COD immediate side effects (only reachable when PAYMENT_METHODS includes "cod")
+  // TODO (pending client decision): confirm COD approval workflow and RTO/refund policy.
   if (paymentMethod === 'cod') {
-    if (appliedCoupon && discountAmount > 0) {
-      try {
-        await deps.orders.recordCouponRedemption({
-          couponId: appliedCoupon.id,
-          orderId,
-          userId,
-          discountAmount,
-          currentTimesUsed: appliedCoupon.times_used || 0,
-        });
-      } catch (redemptionErr) {
-        console.warn('[Order Intake] COD coupon redemption warning:', redemptionErr);
-      }
-    }
-
     try {
       await deps.stock.decrementStock(
         validatedItems.map((i) => ({ slug: i.slug, quantity: i.quantity }))
@@ -378,20 +421,22 @@ export async function createOrder(
     }
 
     if (userEmail) {
-      deps.mailer
-        .sendOrderConfirmation({
+      try {
+        await deps.mailer.sendOrderConfirmation({
           toEmail: userEmail,
           orderId,
           customerName: address.name,
           items: validatedItems.map((i) => ({
             name: i.name,
             quantity: i.quantity,
-            price: i.unitPrice,
+            price: paiseToWholeRupees(i.unitPricePaise),
           })),
-          total,
+          total: legacyTotal,
           address,
-        })
-        .catch((err) => console.error('[Order Intake] COD email dispatch error:', err));
+        });
+      } catch (err) {
+        console.error('[Order Intake] COD email dispatch error:', err);
+      }
     }
   }
 
@@ -401,12 +446,15 @@ export async function createOrder(
     data: {
       orderId,
       razorpayOrderId,
-      amount: total * 100,
+      amount: totalPaise,
       currency: 'INR',
-      subtotal,
-      discount: discountAmount,
-      total,
-      keyId: paymentMethod === 'cod' ? undefined : rzpKey || 'rzp_test_placeholder',
+      subtotalPaise,
+      shippingPaise,
+      totalPaise,
+      subtotal: legacySubtotal,
+      discount: 0,
+      total: legacyTotal,
+      keyId: paymentMethod === 'cod' ? undefined : rzpKey,
       isCod: paymentMethod === 'cod',
     },
   };

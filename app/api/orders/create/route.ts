@@ -2,17 +2,15 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getProductBySlug, ProductQueryError } from '@/lib/products';
 import { getRazorpayKeyId } from '@/lib/payment-verify';
+import { isPaymentMethodEnabled } from '@/lib/payment-methods';
+import { getPublicSettings } from '@/lib/settings';
 import { productSlugSchema } from '@/lib/cart-schema';
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { sendOrderConfirmationEmail } from '@/lib/email';
 import { checkRateLimit } from '@/lib/rate-limit';
 import { decrementProductStock } from '@/lib/inventory';
-import {
-  createOrder,
-  type CouponRecord,
-  type ExistingOrderRecord,
-} from '@/lib/order-intake';
+import { createOrder, type ExistingOrderRecord } from '@/lib/order-intake';
 
 const createOrderSchema = z.object({
   items: z
@@ -34,7 +32,6 @@ const createOrderSchema = z.object({
   }),
   paymentMethod: z.enum(['online', 'cod']).optional().default('online'),
   idempotencyKey: z.string().optional(),
-  couponCode: z.string().max(30).optional(),
 });
 
 export async function POST(request: Request) {
@@ -71,6 +68,7 @@ export async function POST(request: Request) {
     const adminSupabase = createAdminClient();
     const rzpKey = getRazorpayKeyId();
     const rzpSecret = process.env.RAZORPAY_KEY_SECRET;
+    const publicSettings = await getPublicSettings();
 
     const result = await createOrder(
       {
@@ -80,16 +78,37 @@ export async function POST(request: Request) {
       },
       {
         isProduction: process.env.NODE_ENV === 'production',
+        allowDevMockGateway:
+          process.env.NODE_ENV === 'development' && !process.env.VERCEL,
+        codEnabled: isPaymentMethodEnabled('cod'),
+        shippingSettings: {
+          shipping_flat_paise: publicSettings.shipping_flat_paise,
+          free_shipping_threshold_paise: publicSettings.free_shipping_threshold_paise,
+        },
         razorpayKeyId: rzpKey,
         razorpayKeySecret: rzpSecret,
         catalogue: {
-          getProductBySlug: (slug) => getProductBySlug(slug),
+          getProductBySlug: async (slug) => {
+            const p = await getProductBySlug(slug);
+            if (!p) return undefined;
+            return {
+              id: p.id,
+              slug: p.slug,
+              name: p.name,
+              price: p.price,
+              mrp: p.mrp,
+              hsnCode: p.hsnCode,
+              isActive: p.isActive,
+              inStock: p.inStock,
+              stockQuantity: p.stockQuantity,
+            };
+          },
         },
         orders: {
           async findByIdempotencyKey(key, userId) {
             const { data } = await adminSupabase
               .from('orders')
-              .select('id, razorpay_order_id, total')
+              .select('id, razorpay_order_id, total, total_paise')
               .eq('idempotency_key', key)
               .eq('user_id', userId)
               .maybeSingle<ExistingOrderRecord>();
@@ -102,43 +121,6 @@ export async function POST(request: Request) {
           async insertOrderItems(records) {
             const { error } = await adminSupabase.from('order_items').insert(records);
             return { error };
-          },
-          async findActiveCoupon(code) {
-            const { data } = await adminSupabase
-              .from('coupons')
-              .select('*')
-              .ilike('code', code)
-              .eq('is_active', true)
-              .maybeSingle<CouponRecord>();
-            return data || null;
-          },
-          async hasUserRedeemedCoupon(couponId, userId) {
-            const { data } = await adminSupabase
-              .from('coupon_redemptions')
-              .select('id')
-              .eq('coupon_id', couponId)
-              .eq('user_id', userId)
-              .limit(1)
-              .maybeSingle();
-            return Boolean(data);
-          },
-          async recordCouponRedemption({
-            couponId,
-            orderId,
-            userId,
-            discountAmount,
-            currentTimesUsed,
-          }) {
-            await adminSupabase.from('coupon_redemptions').insert({
-              coupon_id: couponId,
-              order_id: orderId,
-              user_id: userId,
-              discount_amount: discountAmount,
-            });
-            await adminSupabase
-              .from('coupons')
-              .update({ times_used: currentTimesUsed + 1 })
-              .eq('id', couponId);
           },
         },
         payments: {

@@ -18,6 +18,7 @@ function buildBaseDeps(overrides = {}) {
 
   const deps = {
     isProduction: true,
+    codEnabled: true,
     razorpayKeyId: 'rzp_live_testkey',
     razorpayKeySecret: 'secret_live_test',
     catalogue: {
@@ -208,50 +209,21 @@ describe('Order Intake Deep Module (fail-closed & invariants)', () => {
     assert.equal(result.data.isCod, false);
   });
 
-  test('does not exhaust coupon usage on pending unpaid online order', async () => {
-    const { deps, calls } = buildBaseDeps({
-      orders: {
-        async findByIdempotencyKey() {
-          return null;
-        },
-        async insertOrder(order) {
-          calls.insertedOrders.push(order);
-          return { error: null };
-        },
-        async insertOrderItems(items) {
-          calls.insertedItems.push(...items);
-          return { error: null };
-        },
-        async findActiveCoupon() {
-          return {
-            id: 'coupon-1',
-            code: 'SAVE10',
-            discount_type: 'percentage',
-            discount_value: 10,
-            min_order_value: 100,
-            max_discount: 200,
-            usage_limit: 5,
-            times_used: 1,
-            is_active: true,
-            starts_at: '2020-01-01T00:00:00Z',
-            expires_at: null,
-          };
-        },
-        async hasUserRedeemedCoupon() {
-          return false;
-        },
-        async recordCouponRedemption(record) {
-          calls.couponRedemptions.push(record);
-        },
-      },
-    });
+  test('keeps coupon, discount, and GST fields at 0/null until Phase 3B tax verification', async () => {
+    const { deps, calls } = buildBaseDeps();
 
-    const result = await createOrder({ ...baseInput, couponCode: 'SAVE10' }, deps);
+    const result = await createOrder(baseInput, deps);
 
     assert.equal(result.ok, true);
-    assert.equal(result.data.subtotal, 888);
-    assert.equal(result.data.discount, 89);
-    assert.equal(result.data.total, 799);
+    assert.equal(result.data.subtotalPaise, 88800);
+    assert.equal(result.data.totalPaise, 88800);
+    assert.equal(calls.insertedOrders[0].discount_paise, 0);
+    assert.equal(calls.insertedOrders[0].taxable_paise, 0);
+    assert.equal(calls.insertedOrders[0].cgst_paise, 0);
+    assert.equal(calls.insertedOrders[0].sgst_paise, 0);
+    assert.equal(calls.insertedOrders[0].igst_paise, 0);
+    assert.equal(calls.insertedOrders[0].coupon_snapshot, null);
+    assert.equal(calls.insertedItems[0].gst_rate_at_purchase, null);
     assert.equal(calls.couponRedemptions.length, 0);
   });
 });
