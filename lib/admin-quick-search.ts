@@ -24,8 +24,29 @@ export function sanitizeQuickSearchTerm(raw: string | null | undefined): string 
 }
 
 /**
- * Bounded, parameterized search across Products, Orders, Customers (masked phone only), and Coupons.
- * Never returns passwords, tokens, or unmasked phone numbers.
+ * Escapes SQL LIKE/ILIKE metacharacters (\, %, _) so user input is matched literally.
+ */
+export function escapeLikePattern(value: string): string {
+  return value.replace(/[\\%_]/g, '\\$&');
+}
+
+/**
+ * Masks the local part of an email for compact dropdown previews (e.g. "p***@example.com").
+ */
+export function maskEmail(raw: string | null | undefined): string {
+  if (!raw) return '—';
+  const trimmed = raw.trim();
+  const at = trimmed.indexOf('@');
+  if (at <= 0 || at === trimmed.length - 1) return '***';
+  const local = trimmed.slice(0, at);
+  const domain = trimmed.slice(at + 1);
+  const visible = local.length <= 2 ? local.slice(0, 1) : local.slice(0, 2);
+  return `${visible}***@${domain}`;
+}
+
+/**
+ * Bounded, parameterized search across Products, Orders, Customers (masked phone & email only), and Coupons.
+ * Never returns passwords, tokens, addresses, or unmasked phone numbers/emails.
  */
 export async function searchAdminEntities(
   rawQuery: string | null | undefined,
@@ -36,14 +57,14 @@ export async function searchAdminEntities(
     return { query, items: [] };
   }
 
-  const like = `%${query}%`;
+  const like = `%${escapeLikePattern(query)}%`;
   const items: QuickSearchResultItem[] = [];
 
   const [prodRes, orderRes, custRes, couponRes] = await Promise.all([
     queryFn<{ id: string; name: string; slug: string; is_active: boolean; stock_quantity: number }>(
       `SELECT id, name, slug, is_active, stock_quantity
        FROM public.products
-       WHERE deleted_at IS NULL AND (name ILIKE $1 OR slug ILIKE $1 OR hsn_code ILIKE $1)
+       WHERE deleted_at IS NULL AND (name ILIKE $1 ESCAPE '\\' OR slug ILIKE $1 ESCAPE '\\' OR hsn_code ILIKE $1 ESCAPE '\\')
        ORDER BY name ASC
        LIMIT 5;`,
       [like]
@@ -51,7 +72,7 @@ export async function searchAdminEntities(
     queryFn<{ id: string; status: string; total: number; created_at: Date | string }>(
       `SELECT id, status, total, created_at
        FROM public.orders
-       WHERE id ILIKE $1 OR COALESCE(awb_number, '') ILIKE $1 OR COALESCE(razorpay_payment_id, '') ILIKE $1
+       WHERE id ILIKE $1 ESCAPE '\\' OR COALESCE(awb_number, '') ILIKE $1 ESCAPE '\\' OR COALESCE(razorpay_payment_id, '') ILIKE $1 ESCAPE '\\'
        ORDER BY created_at DESC
        LIMIT 5;`,
       [like]
@@ -61,7 +82,7 @@ export async function searchAdminEntities(
               COALESCE(p.phone, u.phone) AS phone
        FROM auth.users u
        LEFT JOIN public.profiles p ON p.id = u.id
-       WHERE COALESCE(u.email, '') ILIKE $1 OR COALESCE(p.full_name, '') ILIKE $1
+       WHERE COALESCE(u.email, '') ILIKE $1 ESCAPE '\\' OR COALESCE(p.full_name, '') ILIKE $1 ESCAPE '\\'
        ORDER BY u.created_at DESC
        LIMIT 5;`,
       [like]
@@ -69,7 +90,7 @@ export async function searchAdminEntities(
     queryFn<{ id: string; code: string; discount_type: string; discount_value: number; is_active: boolean }>(
       `SELECT id, code, discount_type, discount_value, is_active
        FROM public.coupons
-       WHERE code ILIKE $1
+       WHERE code ILIKE $1 ESCAPE '\\'
        ORDER BY created_at DESC
        LIMIT 5;`,
       [like]
@@ -100,8 +121,8 @@ export async function searchAdminEntities(
     items.push({
       id: `cust-${c.id}`,
       group: 'customers',
-      title: c.full_name || c.email || 'Customer',
-      subtitle: `${c.email || '—'} · ${maskPhoneNumber(c.phone)}`,
+      title: c.full_name || maskEmail(c.email) || 'Customer',
+      subtitle: `${maskEmail(c.email)} · ${maskPhoneNumber(c.phone)}`,
       href: `/admin/customers`,
     });
   }

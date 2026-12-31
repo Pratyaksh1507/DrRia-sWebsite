@@ -1,7 +1,6 @@
 import HeroSection from '@/components/home/HeroSection';
 import TrustStrip from '@/components/home/TrustStrip';
 import CategoryTiles from '@/components/home/CategoryTiles';
-import WhyDrRias from '@/components/home/WhyDrRias';
 import FAQ from '@/components/home/FAQ';
 import Newsletter from '@/components/home/Newsletter';
 import ProductCard from '@/components/ui/ProductCard';
@@ -25,7 +24,7 @@ export default async function Home() {
         as="image"
         type="image/avif"
         imageSrcSet="/images/dr-rias-collection-hero-480.avif 480w, /images/dr-rias-collection-hero-768.avif 768w, /images/dr-rias-collection-hero-1200.avif 1200w"
-        imageSizes="(max-width: 768px) 100vw, 50vw"
+        imageSizes="(max-width: 640px) 92vw, (max-width: 1024px) 448px, 460px"
         fetchPriority="high"
       />
       <HeroSection />
@@ -70,7 +69,6 @@ export default async function Home() {
       </section>
 
       <CategoryTiles />
-      <WhyDrRias />
       <FAQ />
       <Newsletter />
     </>
