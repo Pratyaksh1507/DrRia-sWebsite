@@ -3,12 +3,28 @@ import { requireAdmin } from '@/lib/admin-auth';
 import { queryDb } from '@/lib/db';
 import AdminProductsManager, { AdminProduct } from '@/components/admin/AdminProductsManager';
 
+export const instant = false;
+
 export default async function AdminProductsPage() {
   await requireAdmin();
 
-  const res = await queryDb<AdminProduct>(
-    `SELECT * FROM public.products ORDER BY created_at DESC;`
-  );
+  let initialProducts: AdminProduct[] = [];
+  let loadError: string | null = null;
 
-  return <AdminProductsManager initialProducts={res.rows} />;
+  try {
+    const res = await queryDb<AdminProduct>(
+      `SELECT * FROM public.products WHERE deleted_at IS NULL ORDER BY created_at DESC;`
+    );
+    initialProducts = res.rows;
+  } catch (err) {
+    console.error('[AdminProductsPage] Failed to query products:', err);
+    loadError = 'Unable to load products from the database right now. Please try again shortly.';
+  }
+
+  return (
+    <AdminProductsManager
+      initialProducts={initialProducts}
+      initialError={loadError}
+    />
+  );
 }

@@ -79,25 +79,34 @@ export default function ProductAccordions({ product }: ProductAccordionsProps) {
         </div>
       ),
     },
-    {
-      id: 'manufacturer',
-      title: 'Manufacturer & Regulatory Credentials',
-      content: (
-        <div className="space-y-2 text-xs text-[#6B6B6B]">
-          <p>
-            <strong className="text-[#1A1A1A]">Marketed By:</strong> {product.marketedBy}
-          </p>
-          <p>
-            <strong className="text-[#1A1A1A]">Manufactured By:</strong> {product.manufacturerDetails}
-          </p>
-          {product.mfgLicNo && (
-            <p>
-              <strong className="text-[#1A1A1A]">Mfg. Lic. No.:</strong> {product.mfgLicNo}
-            </p>
-          )}
-        </div>
-      ),
-    },
+    ...(product.marketedBy || product.manufacturerDetails || product.mfgLicNo
+      ? [
+          {
+            id: 'manufacturer',
+            title: 'Manufacturer & Regulatory Credentials',
+            content: (
+              <div className="space-y-2 text-xs text-[#6B6B6B]">
+                {product.marketedBy && (
+                  <p>
+                    <strong className="text-[#1A1A1A]">Marketed By:</strong> {product.marketedBy}
+                  </p>
+                )}
+                {product.manufacturerDetails && (
+                  <p>
+                    <strong className="text-[#1A1A1A]">Manufactured By:</strong>{' '}
+                    {product.manufacturerDetails}
+                  </p>
+                )}
+                {product.mfgLicNo && (
+                  <p>
+                    <strong className="text-[#1A1A1A]">Mfg. Lic. No.:</strong> {product.mfgLicNo}
+                  </p>
+                )}
+              </div>
+            ),
+          },
+        ]
+      : []),
   ];
 
   return (

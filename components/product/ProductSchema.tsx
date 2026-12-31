@@ -14,11 +14,14 @@ export default function ProductSchema({ product }: { product: Product }) {
       name: "Dr Ria's",
     },
     sku: product.id,
-    ...(product.reviewsCount && product.reviewsCount > 0
+    ...(product.reviewsCount &&
+    product.reviewsCount > 0 &&
+    typeof product.rating === 'number' &&
+    product.rating > 0
       ? {
           aggregateRating: {
             '@type': 'AggregateRating',
-            ratingValue: (product.rating || 5.0).toString(),
+            ratingValue: product.rating.toString(),
             reviewCount: product.reviewsCount.toString(),
             bestRating: '5',
             worstRating: '1',

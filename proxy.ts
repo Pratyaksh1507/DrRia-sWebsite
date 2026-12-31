@@ -10,7 +10,19 @@ import {
 } from '@/lib/admin-cookie';
 
 export async function proxy(request: NextRequest) {
-  const { pathname, search } = request.nextUrl;
+  const { pathname, search, searchParams } = request.nextUrl;
+
+  // Safety net: if Supabase falls back to the Site URL (/) with an OAuth/email code,
+  // forward it to /auth/callback so exchangeCodeForSession can complete sign-in.
+  if (pathname === '/' && searchParams.has('code')) {
+    const callbackUrl = new URL('/auth/callback', request.url);
+    callbackUrl.searchParams.set('code', searchParams.get('code')!);
+    const nextParam = searchParams.get('next');
+    if (nextParam) {
+      callbackUrl.searchParams.set('next', sanitizeNext(nextParam));
+    }
+    return NextResponse.redirect(callbackUrl);
+  }
 
   const { response, user } = await updateSession(request);
 

@@ -1,3 +1,5 @@
+export const RAZORPAY_UNAVAILABLE_MESSAGE = 'Online payment is not available right now';
+
 export interface RazorpayOptions {
   amount: number; // in INR
   orderId?: string;
@@ -10,14 +12,28 @@ export interface RazorpayOptions {
     razorpay_order_id: string;
     razorpay_signature: string;
   }) => void;
-  onFailure: (error: any) => void;
+  onFailure: (error: unknown) => void;
+}
+
+/**
+ * Resolves the public Razorpay Key ID without ever falling back to a placeholder.
+ * Throws a clear error when missing, empty, or set to a placeholder string.
+ */
+export function resolvePublicRazorpayKeyId(
+  rawKeyId: string | undefined = process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID
+): string {
+  const trimmed = rawKeyId?.trim();
+  if (!trimmed || trimmed === 'rzp_test_placeholder' || trimmed.includes('placeholder')) {
+    throw new Error(RAZORPAY_UNAVAILABLE_MESSAGE);
+  }
+  return trimmed;
 }
 
 // Load script ONLY when called (strictly on user Pay click)
 export function loadRazorpayScript(): Promise<boolean> {
   return new Promise((resolve) => {
     if (typeof window === 'undefined') return resolve(false);
-    if ((window as any).Razorpay) return resolve(true);
+    if ((window as unknown as { Razorpay?: unknown }).Razorpay) return resolve(true);
 
     const script = document.createElement('script');
     script.src = 'https://checkout.razorpay.com/v1/checkout.js';
@@ -38,15 +54,16 @@ export async function processRazorpayPayment({
   onSuccess,
   onFailure,
 }: RazorpayOptions) {
+  // Validate key BEFORE loading the SDK or opening Razorpay
+  const keyId = resolvePublicRazorpayKeyId();
+
   const isLoaded = await loadRazorpayScript();
   if (!isLoaded) {
     onFailure(new Error('Failed to load Razorpay checkout SDK. Please try WhatsApp checkout or reload.'));
     return;
   }
 
-  const keyId = process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || 'rzp_test_placeholder';
-
-  const options: Record<string, any> = {
+  const options: Record<string, unknown> = {
     key: keyId,
     amount: Math.round(amount * 100), // paise
     currency: 'INR',
@@ -73,6 +90,13 @@ export async function processRazorpayPayment({
     options.order_id = orderId;
   }
 
-  const rzp = new (window as any).Razorpay(options);
+  const RazorpayCtor = (window as unknown as {
+    Razorpay?: new (opts: Record<string, unknown>) => { open: () => void };
+  }).Razorpay;
+  if (!RazorpayCtor) {
+    throw new Error(RAZORPAY_UNAVAILABLE_MESSAGE);
+  }
+
+  const rzp = new RazorpayCtor(options);
   rzp.open();
 }

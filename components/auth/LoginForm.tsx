@@ -16,6 +16,15 @@ export default function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const nextUrl = sanitizeNext(searchParams.get('next'));
+  const callbackError = searchParams.get('error');
+  const initialError =
+    callbackError === 'auth_callback_failed'
+      ? 'Google sign-in could not be completed. Please try again or use Email OTP.'
+      : callbackError === 'too_many_requests'
+      ? 'Too many sign-in attempts. Please wait a minute and try again.'
+      : callbackError === 'access_denied'
+      ? 'Sign-in was cancelled. Please try again.'
+      : '';
 
   const [authMode, setAuthMode] = useState<'email' | 'phone'>('email');
   const [step, setStep] = useState<'request' | 'verify'>('request');
@@ -23,7 +32,7 @@ export default function LoginForm() {
   const [phone, setPhone] = useState('');
   const [otpCode, setOtpCode] = useState('');
   const [loading, setLoading] = useState(false);
-  const [errorMessage, setErrorMessage] = useState('');
+  const [errorMessage, setErrorMessage] = useState(initialError);
   const [cooldown, setCooldown] = useState(0);
 
   // Check client-side configuration states

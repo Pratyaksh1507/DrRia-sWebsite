@@ -4,11 +4,21 @@ import { z } from 'zod';
 import { requireAdminApi, requireRecentAuth } from '@/lib/admin-auth';
 import { queryDb } from '@/lib/db';
 import { logAuditEvent } from '@/lib/audit';
+import { sanitizeTrackingUrl } from '@/lib/admin-validators';
+import { normalizeOrderState, resolveAdminOrderTransition } from '@/lib/order-status';
 
 const updateOrderSchema = z.object({
   status: z
     .enum(['pending', 'paid', 'processing', 'shipped', 'delivered', 'cancelled'])
     .optional(),
+  payment_status: z
+    .enum(['pending', 'paid', 'failed', 'refund_pending', 'refunded', 'partially_refunded'])
+    .optional(),
+  approval_status: z.enum(['pending', 'approved', 'rejected']).optional(),
+  fulfilment_status: z
+    .enum(['not_started', 'processing', 'packed', 'shipped', 'delivered', 'cancelled'])
+    .optional(),
+  rejection_reason: z.string().max(500).optional().nullable(),
   courier_name: z.string().max(100).optional().nullable(),
   awb_number: z.string().max(100).optional().nullable(),
   tracking_url: z.string().max(500).optional().nullable(),
@@ -54,7 +64,7 @@ export async function GET(request: Request, { params }: RouteParams) {
   } catch (err: unknown) {
     console.error('[Admin Order Details GET Error]', err);
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : 'Failed to fetch order details' },
+      { error: 'Failed to fetch order details.' },
       { status: 500 }
     );
   }
@@ -118,18 +128,47 @@ export async function PATCH(request: Request, { params }: RouteParams) {
     const values: unknown[] = [];
     let paramIndex = 1;
 
-    if (updates.status !== undefined) {
-      updateFields.push(`status = $${paramIndex}`);
-      values.push(updates.status);
-      paramIndex++;
+    if (
+      updates.status !== undefined ||
+      updates.payment_status !== undefined ||
+      updates.approval_status !== undefined ||
+      updates.fulfilment_status !== undefined
+    ) {
+      const currentState = normalizeOrderState(currentOrder);
+      const transition = resolveAdminOrderTransition(currentState, {
+        status: updates.status,
+        payment_status: updates.payment_status,
+        approval_status: updates.approval_status,
+        fulfilment_status: updates.fulfilment_status,
+      });
+
+      if (!transition.ok) {
+        return NextResponse.json({ error: transition.error }, { status: 409 });
+      }
+
+      const nextState = transition.next;
+      updateFields.push(`status = $${paramIndex++}`);
+      values.push(nextState.status);
+      updateFields.push(`payment_status = $${paramIndex++}`);
+      values.push(nextState.payment_status);
+      updateFields.push(`approval_status = $${paramIndex++}`);
+      values.push(nextState.approval_status);
+      updateFields.push(`fulfilment_status = $${paramIndex++}`);
+      values.push(nextState.fulfilment_status);
 
       // Automatically record milestone timestamps
-      if (updates.status === 'shipped' && !currentOrder.shipped_at) {
+      if (nextState.fulfilment_status === 'shipped' && !currentOrder.shipped_at) {
         updateFields.push(`shipped_at = now()`);
       }
-      if (updates.status === 'delivered' && !currentOrder.delivered_at) {
+      if (nextState.fulfilment_status === 'delivered' && !currentOrder.delivered_at) {
         updateFields.push(`delivered_at = now()`);
       }
+    }
+
+    if (updates.rejection_reason !== undefined) {
+      updateFields.push(`rejection_reason = $${paramIndex}`);
+      values.push(updates.rejection_reason);
+      paramIndex++;
     }
 
     if (updates.courier_name !== undefined) {
@@ -145,8 +184,12 @@ export async function PATCH(request: Request, { params }: RouteParams) {
     }
 
     if (updates.tracking_url !== undefined) {
+      const checked = sanitizeTrackingUrl(updates.tracking_url);
+      if (!checked.valid) {
+        return NextResponse.json({ error: checked.error }, { status: 400 });
+      }
       updateFields.push(`tracking_url = $${paramIndex}`);
-      values.push(updates.tracking_url);
+      values.push(checked.value);
       paramIndex++;
     }
 
@@ -205,7 +248,7 @@ export async function PATCH(request: Request, { params }: RouteParams) {
   } catch (err: unknown) {
     console.error('[Admin Order PATCH Error]', err);
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : 'Failed to update order' },
+      { error: 'Failed to update order.' },
       { status: 500 }
     );
   }

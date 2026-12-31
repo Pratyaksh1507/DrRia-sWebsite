@@ -2,6 +2,8 @@
 
 import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import type { ProductImage } from '@/data/products';
+import AdminProductEditModal from './AdminProductEditModal';
 
 export interface AdminProduct {
   id: string;
@@ -15,6 +17,7 @@ export interface AdminProduct {
   stock_quantity: number;
   hsn_code: string;
   tax_rate: number | string;
+  tax_verified?: boolean;
   is_active: boolean;
   deleted_at: string | null;
   badge: string | null;
@@ -23,14 +26,52 @@ export interface AdminProduct {
   reviews_count: number;
   created_at: string;
   updated_at: string;
+  size?: string | null;
+  images?: ProductImage[] | string | null;
+  badges?: string[] | string | null;
+  key_ingredients?: string[] | string | null;
+  benefits?: string[] | string | null;
+  full_ingredients?: string | null;
+  how_to_use?: string | null;
+  storage?: string | null;
+  caution?: string | null;
+  manufacturer_details?: string | null;
+  marketed_by?: string | null;
+  mfg_lic_no?: string | null;
 }
 
 interface AdminProductsManagerProps {
   initialProducts: AdminProduct[];
+  initialError?: string | null;
+}
+
+function getProductReadinessGaps(p: AdminProduct): string[] {
+  const gaps: string[] = [];
+  if (!p.tax_verified) gaps.push('Tax unverified');
+  if (!p.mfg_lic_no || !String(p.mfg_lic_no).trim()) gaps.push('Mfg lic no');
+  if (!p.size || !String(p.size).trim()) gaps.push('Size');
+  if (!p.full_ingredients || !String(p.full_ingredients).trim()) gaps.push('Ingredients');
+
+  let imageCount = 0;
+  if (Array.isArray(p.images)) {
+    imageCount = p.images.length;
+  } else if (typeof p.images === 'string' && p.images.trim()) {
+    try {
+      const parsed = JSON.parse(p.images);
+      if (Array.isArray(parsed)) imageCount = parsed.length;
+    } catch {
+      imageCount = 0;
+    }
+  }
+  if (imageCount === 0 && (!p.image_url || !p.image_url.trim())) {
+    gaps.push('Images');
+  }
+  return gaps;
 }
 
 export default function AdminProductsManager({
   initialProducts,
+  initialError = null,
 }: AdminProductsManagerProps) {
   const router = useRouter();
   const [products, setProducts] = useState<AdminProduct[]>(initialProducts);
@@ -59,14 +100,11 @@ export default function AdminProductsManager({
     image_url: '',
   });
 
-  // Edit form state
-  const [editForm, setEditForm] = useState<Partial<AdminProduct>>({});
-
   // Loading & status feedback
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [notice, setNotice] = useState<{ type: 'success' | 'error'; message: string } | null>(
-    null
+    initialError ? { type: 'error', message: initialError } : null
   );
 
   const showNotice = (type: 'success' | 'error', message: string) => {
@@ -97,12 +135,10 @@ export default function AdminProductsManager({
   const activeCount = products.filter((p) => p.is_active).length;
   const inactiveCount = totalCount - activeCount;
   const totalStock = products.reduce((acc, p) => acc + (Number(p.stock_quantity) || 0), 0);
+  const filteredStock = filteredProducts.reduce((acc, p) => acc + (Number(p.stock_quantity) || 0), 0);
 
-  // Handle Image Upload
-  const handleFileUpload = async (
-    file: File,
-    target: 'add' | 'edit'
-  ) => {
+  // Handle Image Upload (for Add Product modal)
+  const handleFileUpload = async (file: File) => {
     setIsUploading(true);
     try {
       const formData = new FormData();
@@ -118,16 +154,36 @@ export default function AdminProductsManager({
         throw new Error(data.error || 'Failed to upload image');
       }
 
-      if (target === 'add') {
-        setAddForm((prev) => ({ ...prev, image_url: data.url }));
-      } else {
-        setEditForm((prev) => ({ ...prev, image_url: data.url }));
-      }
+      setAddForm((prev) => ({ ...prev, image_url: data.url }));
       showNotice('success', 'Image successfully uploaded to Supabase Storage');
     } catch (err: unknown) {
       showNotice('error', err instanceof Error ? err.message : 'Upload failed');
     } finally {
       setIsUploading(false);
+    }
+  };
+
+  // Soft delete product
+  const handleDeleteProduct = async (product: AdminProduct) => {
+    if (!window.confirm(`Remove "${product.name}" from the catalogue? Existing orders are preserved.`)) {
+      return;
+    }
+    setIsSubmitting(true);
+    try {
+      const res = await fetch(`/api/admin/products/${product.id}`, {
+        method: 'DELETE',
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Failed to delete product');
+      }
+      setProducts((prev) => prev.filter((p) => p.id !== product.id));
+      showNotice('success', `"${product.name}" was removed from the catalogue.`);
+      router.refresh();
+    } catch (err: unknown) {
+      showNotice('error', err instanceof Error ? err.message : 'Delete failed');
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -223,69 +279,6 @@ export default function AdminProductsManager({
   // Open Edit Modal
   const openEditModal = (product: AdminProduct) => {
     setEditingProduct(product);
-    setEditForm({
-      name: product.name,
-      tagline: product.tagline || '',
-      description: product.description || '',
-      price: product.price,
-      mrp: product.mrp,
-      stock_quantity: product.stock_quantity,
-      hsn_code: product.hsn_code,
-      tax_rate: Number(product.tax_rate),
-      is_active: product.is_active,
-      badge: product.badge || '',
-      image_url: product.image_url || '',
-      category: product.category,
-    });
-  };
-
-  // Submit Edit Product
-  const handleEditSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!editingProduct) return;
-
-    setIsSubmitting(true);
-    try {
-      const payload: Record<string, any> = {};
-      if (editForm.name !== undefined) payload.name = editForm.name;
-      if (editForm.tagline !== undefined) payload.tagline = editForm.tagline;
-      if (editForm.description !== undefined) payload.description = editForm.description;
-      if (editForm.price !== undefined) payload.price = Number(editForm.price);
-      if (editForm.mrp !== undefined) payload.mrp = Number(editForm.mrp);
-      if (editForm.stock_quantity !== undefined)
-        payload.stock_quantity = Number(editForm.stock_quantity);
-      if (editForm.hsn_code !== undefined) payload.hsn_code = editForm.hsn_code;
-      if (editForm.tax_rate !== undefined) payload.tax_rate = Number(editForm.tax_rate);
-      if (editForm.is_active !== undefined) payload.is_active = editForm.is_active;
-      if (editForm.badge !== undefined) payload.badge = editForm.badge;
-      if (editForm.image_url !== undefined) payload.image_url = editForm.image_url;
-      if (editForm.category !== undefined) payload.category = editForm.category;
-
-      const res = await fetch(`/api/admin/products/${editingProduct.id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Failed to update product');
-      }
-
-      setProducts((prev) =>
-        prev.map((p) => (p.id === editingProduct.id ? data.product : p))
-      );
-      setEditingProduct(null);
-      showNotice(
-        'success',
-        `Changes to "${data.product.name}" persisted and audit logged.`
-      );
-      router.refresh();
-    } catch (err: unknown) {
-      showNotice('error', err instanceof Error ? err.message : 'Update error');
-    } finally {
-      setIsSubmitting(false);
-    }
   };
 
   return (
@@ -408,6 +401,10 @@ export default function AdminProductsManager({
             <option value="unpublished">Unpublished Only</option>
           </select>
         </div>
+
+        <span className="text-xs font-medium text-[#5C3D1E] tabular-nums shrink-0 md:text-right">
+          Showing {filteredProducts.length} of {totalCount} products &middot; {filteredStock.toLocaleString('en-IN')} units
+        </span>
       </div>
 
       {/* Products Table */}
@@ -421,6 +418,7 @@ export default function AdminProductsManager({
                 <th className="py-3 px-4">Price &bull; MRP</th>
                 <th className="py-3 px-4">Stock</th>
                 <th className="py-3 px-4">HSN &bull; GST</th>
+                <th className="py-3 px-4">Readiness</th>
                 <th className="py-3 px-4">Storefront Status</th>
                 <th className="py-3 px-4 text-right">Actions</th>
               </tr>
@@ -428,13 +426,14 @@ export default function AdminProductsManager({
             <tbody className="divide-y divide-[#E8E0D5]/60">
               {filteredProducts.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-8 text-center text-sm text-[#6B6B6B]">
+                  <td colSpan={8} className="py-8 text-center text-sm text-[#6B6B6B]">
                     No formulations match the current search filter.
                   </td>
                 </tr>
               ) : (
                 filteredProducts.map((p) => {
                   const discount = p.mrp > p.price ? Math.round(((p.mrp - p.price) / p.mrp) * 100) : 0;
+                  const readinessGaps = getProductReadinessGaps(p);
                   return (
                     <tr key={p.id} className="hover:bg-[#FAF4EA]/50 transition-colors">
                       {/* Name & Thumbnail */}
@@ -493,6 +492,40 @@ export default function AdminProductsManager({
                         <div className="text-[11px] text-[#6B6B6B]">{p.tax_rate}% GST</div>
                       </td>
 
+                      {/* Readiness */}
+                      <td className="py-3.5 px-4">
+                        {readinessGaps.length === 0 ? (
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#3A7D44]/10 text-[#285730]">
+                            Complete
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(p)}
+                            title={`Missing: ${readinessGaps.join(', ')}. Click to edit.`}
+                            className="flex flex-wrap gap-1 text-left max-w-[180px] group"
+                          >
+                            {readinessGaps.slice(0, 2).map((gap) => (
+                              <span
+                                key={gap}
+                                className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold border group-hover:opacity-80 ${
+                                  gap === 'Tax unverified'
+                                    ? 'bg-amber-100 text-amber-900 border-amber-200'
+                                    : 'bg-[#FAF4EA] text-[#5C3D1E] border-[#E8E0D5]'
+                                }`}
+                              >
+                                {gap}
+                              </span>
+                            ))}
+                            {readinessGaps.length > 2 && (
+                              <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-[#E8E0D5] text-[#5C3D1E]">
+                                +{readinessGaps.length - 2}
+                              </span>
+                            )}
+                          </button>
+                        )}
+                      </td>
+
                       {/* Status */}
                       <td className="py-3.5 px-4">
                         {p.is_active ? (
@@ -530,6 +563,15 @@ export default function AdminProductsManager({
                             className="px-2.5 py-1 rounded-md text-[11px] font-semibold bg-[#5C3D1E] text-white hover:bg-[#7A532B] transition-colors"
                           >
                             Edit
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteProduct(p)}
+                            disabled={isSubmitting}
+                            className="px-2.5 py-1 rounded-md text-[11px] font-medium border border-red-200 bg-red-50 text-red-700 hover:bg-red-100 transition-colors"
+                          >
+                            Delete
                           </button>
                         </div>
                       </td>
@@ -748,7 +790,7 @@ export default function AdminProductsManager({
                     accept="image/webp,image/jpeg,image/png"
                     onChange={(e) => {
                       if (e.target.files?.[0]) {
-                        handleFileUpload(e.target.files[0], 'add');
+                        handleFileUpload(e.target.files[0]);
                       }
                     }}
                     className="text-xs file:mr-2 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-[#5C3D1E] file:text-white hover:file:bg-[#7A532B]"
@@ -805,245 +847,16 @@ export default function AdminProductsManager({
 
       {/* EDIT PRODUCT MODAL */}
       {editingProduct && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs overflow-y-auto">
-          <div className="bg-white rounded-2xl border border-[#E8E0D5] max-w-2xl w-full p-6 shadow-2xl max-h-[90vh] overflow-y-auto my-8">
-            <div className="flex items-center justify-between pb-4 border-b border-[#E8E0D5]">
-              <div>
-                <h2 className="font-serif text-xl font-bold text-[#5C3D1E]">
-                  Edit Formulation
-                </h2>
-                <p className="text-xs text-[#6B6B6B] font-mono">{editingProduct.slug}</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setEditingProduct(null)}
-                className="text-[#6B6B6B] hover:text-[#1A1A1A] text-lg font-bold"
-              >
-                &times;
-              </button>
-            </div>
-
-            <form onSubmit={handleEditSubmit} className="space-y-4 pt-4 text-xs">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block font-semibold text-[#1A1A1A] mb-1">
-                    Formulation Name
-                  </label>
-                  <input
-                    type="text"
-                    value={editForm.name || ''}
-                    onChange={(e) =>
-                      setEditForm((prev) => ({ ...prev, name: e.target.value }))
-                    }
-                    className="w-full px-3 py-2 border border-[#E8E0D5] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#5C3D1E]"
-                  />
-                </div>
-
-                <div>
-                  <label className="block font-semibold text-[#1A1A1A] mb-1">
-                    Category
-                  </label>
-                  <select
-                    value={editForm.category || 'skin'}
-                    onChange={(e) =>
-                      setEditForm((prev) => ({ ...prev, category: e.target.value }))
-                    }
-                    className="w-full px-3 py-2 border border-[#E8E0D5] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#5C3D1E]"
-                  >
-                    <option value="skin">Facial Care (Skin)</option>
-                    <option value="lips">Lip Care</option>
-                    <option value="hair">Hair Care</option>
-                    <option value="sun">Sun Care</option>
-                  </select>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div>
-                  <label className="block font-semibold text-[#1A1A1A] mb-1">
-                    Selling Price (₹) *
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    value={editForm.price ?? ''}
-                    onChange={(e) =>
-                      setEditForm((prev) => ({
-                        ...prev,
-                        price: e.target.value ? parseInt(e.target.value, 10) : 0,
-                      }))
-                    }
-                    className="w-full px-3 py-2 border border-[#E8E0D5] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#5C3D1E]"
-                  />
-                </div>
-
-                <div>
-                  <label className="block font-semibold text-[#1A1A1A] mb-1">
-                    M.R.P. (₹) *
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    value={editForm.mrp ?? ''}
-                    onChange={(e) =>
-                      setEditForm((prev) => ({
-                        ...prev,
-                        mrp: e.target.value ? parseInt(e.target.value, 10) : 0,
-                      }))
-                    }
-                    className="w-full px-3 py-2 border border-[#E8E0D5] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#5C3D1E]"
-                  />
-                </div>
-
-                <div>
-                  <label className="block font-semibold text-[#1A1A1A] mb-1">
-                    Inventory Units *
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    value={editForm.stock_quantity ?? ''}
-                    onChange={(e) =>
-                      setEditForm((prev) => ({
-                        ...prev,
-                        stock_quantity: e.target.value ? parseInt(e.target.value, 10) : 0,
-                      }))
-                    }
-                    className="w-full px-3 py-2 border border-[#E8E0D5] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#5C3D1E]"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block font-semibold text-[#1A1A1A] mb-1">
-                    HSN Code (GST Classification)
-                  </label>
-                  <input
-                    type="text"
-                    value={editForm.hsn_code || ''}
-                    onChange={(e) =>
-                      setEditForm((prev) => ({ ...prev, hsn_code: e.target.value }))
-                    }
-                    className="w-full px-3 py-2 border border-[#E8E0D5] rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-[#5C3D1E]"
-                  />
-                </div>
-
-                <div>
-                  <label className="block font-semibold text-[#1A1A1A] mb-1">
-                    Tax Rate (%)
-                  </label>
-                  <select
-                    value={editForm.tax_rate ?? 18}
-                    onChange={(e) =>
-                      setEditForm((prev) => ({
-                        ...prev,
-                        tax_rate: parseFloat(e.target.value),
-                      }))
-                    }
-                    className="w-full px-3 py-2 border border-[#E8E0D5] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#5C3D1E]"
-                  >
-                    <option value="0">0% (Nil)</option>
-                    <option value="5">5%</option>
-                    <option value="12">12% (AYUSH)</option>
-                    <option value="18">18% (Standard Cosmetic)</option>
-                    <option value="28">28%</option>
-                  </select>
-                </div>
-              </div>
-
-              <div>
-                <label className="block font-semibold text-[#1A1A1A] mb-1">
-                  Tagline
-                </label>
-                <input
-                  type="text"
-                  value={editForm.tagline || ''}
-                  onChange={(e) =>
-                    setEditForm((prev) => ({ ...prev, tagline: e.target.value }))
-                  }
-                  className="w-full px-3 py-2 border border-[#E8E0D5] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#5C3D1E]"
-                />
-              </div>
-
-              <div>
-                <label className="block font-semibold text-[#1A1A1A] mb-1">
-                  Description
-                </label>
-                <textarea
-                  rows={3}
-                  value={editForm.description || ''}
-                  onChange={(e) =>
-                    setEditForm((prev) => ({ ...prev, description: e.target.value }))
-                  }
-                  className="w-full px-3 py-2 border border-[#E8E0D5] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#5C3D1E]"
-                />
-              </div>
-
-              {/* Upload image */}
-              <div>
-                <label className="block font-semibold text-[#1A1A1A] mb-1">
-                  Update Formulation Image
-                </label>
-                <div className="flex gap-2 items-center">
-                  <input
-                    type="file"
-                    accept="image/webp,image/jpeg,image/png"
-                    onChange={(e) => {
-                      if (e.target.files?.[0]) {
-                        handleFileUpload(e.target.files[0], 'edit');
-                      }
-                    }}
-                    className="text-xs file:mr-2 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-[#5C3D1E] file:text-white hover:file:bg-[#7A532B]"
-                  />
-                  {isUploading && (
-                    <span className="text-xs text-amber-700 animate-pulse">
-                      Uploading to bucket...
-                    </span>
-                  )}
-                </div>
-                {editForm.image_url && (
-                  <p className="mt-1 text-[11px] text-[#3A7D44] truncate">
-                    Current: {editForm.image_url}
-                  </p>
-                )}
-              </div>
-
-              {/* Active Toggle */}
-              <div className="flex items-center gap-2 pt-2">
-                <input
-                  type="checkbox"
-                  id="edit_is_active"
-                  checked={editForm.is_active ?? false}
-                  onChange={(e) =>
-                    setEditForm((prev) => ({ ...prev, is_active: e.target.checked }))
-                  }
-                  className="rounded text-[#5C3D1E] focus:ring-[#5C3D1E]"
-                />
-                <label htmlFor="edit_is_active" className="text-xs font-semibold text-[#1A1A1A]">
-                  Published on Storefront (Uncheck to hide formulation)
-                </label>
-              </div>
-
-              <div className="flex justify-end gap-3 pt-4 border-t border-[#E8E0D5]">
-                <button
-                  type="button"
-                  onClick={() => setEditingProduct(null)}
-                  className="px-4 py-2 border border-[#E8E0D5] rounded-lg font-semibold text-[#5C3D1E] hover:bg-[#FAF4EA]"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSubmitting || isUploading}
-                  className="px-5 py-2 bg-[#5C3D1E] text-white rounded-lg font-semibold hover:bg-[#7A532B] disabled:opacity-50"
-                >
-                  {isSubmitting ? 'Saving...' : 'Save & Persist Changes'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+        <AdminProductEditModal
+          product={editingProduct}
+          onClose={() => setEditingProduct(null)}
+          onSaved={(updated) => {
+            setProducts((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+            setEditingProduct(null);
+            router.refresh();
+          }}
+          onNotify={showNotice}
+        />
       )}
     </div>
   );

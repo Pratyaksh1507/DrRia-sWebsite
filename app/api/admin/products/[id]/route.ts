@@ -4,6 +4,11 @@ import { z } from 'zod';
 import { requireAdminApi, requireRecentAuth } from '@/lib/admin-auth';
 import { queryDb } from '@/lib/db';
 import { logAuditEvent } from '@/lib/audit';
+import {
+  sanitizeProductImageUrl,
+  mergePrimaryProductImage,
+} from '@/lib/product-media';
+import { normalizeGalleryImages } from '@/lib/admin-validators';
 
 const updateProductSchema = z.object({
   name: z.string().min(2).optional(),
@@ -23,6 +28,18 @@ const updateProductSchema = z.object({
   badge: z.string().optional(),
   image_url: z.string().optional(),
   category: z.enum(['lips', 'skin', 'hair', 'sun']).optional(),
+  size: z.string().optional(),
+  images: z.array(z.unknown()).optional(),
+  badges: z.array(z.string()).optional(),
+  key_ingredients: z.array(z.string()).optional(),
+  benefits: z.array(z.string()).optional(),
+  full_ingredients: z.string().optional(),
+  how_to_use: z.string().optional(),
+  storage: z.string().optional(),
+  caution: z.string().optional(),
+  manufacturer_details: z.string().optional(),
+  marketed_by: z.string().optional(),
+  mfg_lic_no: z.string().optional(),
 });
 
 interface RouteParams {
@@ -98,14 +115,71 @@ export async function PATCH(request: Request, { params }: RouteParams) {
       );
     }
 
-    // 3. Build dynamic UPDATE SQL
+    // 3. Build dynamic UPDATE SQL (keeping image_url and images[] synchronized)
     const setClauses: string[] = [];
-    const values: any[] = [];
+    const values: unknown[] = [];
     let idx = 1;
+    const jsonColumns = new Set(['images', 'badges', 'key_ingredients', 'benefits']);
 
-    for (const [key, value] of Object.entries(updates)) {
+    const normalizedUpdates: Record<string, unknown> = { ...updates };
+    const effectiveName =
+      typeof updates.name === 'string' && updates.name.trim()
+        ? updates.name.trim()
+        : current.name;
+
+    if (updates.images !== undefined) {
+      const normalizedGallery = normalizeGalleryImages(updates.images, effectiveName);
+      if (!normalizedGallery.valid) {
+        return NextResponse.json({ error: normalizedGallery.error }, { status: 400 });
+      }
+      normalizedUpdates.images = JSON.stringify(normalizedGallery.images);
+      normalizedUpdates.image_url =
+        normalizedGallery.images.length > 0 ? normalizedGallery.images[0].src : null;
+    } else if (updates.image_url !== undefined) {
+      const safeImageUrl = sanitizeProductImageUrl(updates.image_url);
+      if (!safeImageUrl) {
+        return NextResponse.json(
+          { error: 'Image URL must be an https:// URL or a relative /images/ path.' },
+          { status: 400 }
+        );
+      }
+      normalizedUpdates.image_url = safeImageUrl;
+      const mergedImages = mergePrimaryProductImage(
+        current.images,
+        safeImageUrl,
+        effectiveName
+      );
+      normalizedUpdates.images = JSON.stringify(mergedImages);
+    }
+
+    for (const key of ['badges', 'key_ingredients', 'benefits'] as const) {
+      if (updates[key] !== undefined) {
+        normalizedUpdates[key] = JSON.stringify(updates[key]);
+      }
+    }
+
+    for (const key of [
+      'size',
+      'full_ingredients',
+      'how_to_use',
+      'storage',
+      'caution',
+      'manufacturer_details',
+      'marketed_by',
+      'mfg_lic_no',
+      'badge',
+      'tagline',
+      'description',
+    ] as const) {
+      if (updates[key] !== undefined) {
+        const trimmed = updates[key]!.trim();
+        normalizedUpdates[key] = trimmed === '' ? null : trimmed;
+      }
+    }
+
+    for (const [key, value] of Object.entries(normalizedUpdates)) {
       if (value !== undefined) {
-        setClauses.push(`"${key}" = $${idx}`);
+        setClauses.push(jsonColumns.has(key) ? `"${key}" = $${idx}::jsonb` : `"${key}" = $${idx}`);
         values.push(value);
         idx++;
       }
@@ -219,7 +293,7 @@ export async function PATCH(request: Request, { params }: RouteParams) {
   } catch (err: unknown) {
     console.error('[Admin Product Update Error]', err);
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : 'Database update error' },
+      { error: 'Unable to update product right now.' },
       { status: 500 }
     );
   }
@@ -290,7 +364,7 @@ export async function DELETE(request: Request, { params }: RouteParams) {
   } catch (err: unknown) {
     console.error('[Admin Product Delete Error]', err);
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : 'Database delete error' },
+      { error: 'Unable to delete product right now.' },
       { status: 500 }
     );
   }

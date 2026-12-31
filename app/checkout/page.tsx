@@ -6,10 +6,19 @@ import { STORE_CONFIG } from '@/lib/config';
 import Link from 'next/link';
 import Image from 'next/image';
 import { useCartStore } from '@/lib/cart';
-import { processRazorpayPayment } from '@/lib/razorpay';
+import {
+  processRazorpayPayment,
+  resolvePublicRazorpayKeyId,
+  RAZORPAY_UNAVAILABLE_MESSAGE,
+} from '@/lib/razorpay';
 import { createClient } from '@/lib/supabase/client';
 import LoginForm from '@/components/auth/LoginForm';
 import { calculateGstBreakdown } from '@/lib/gst';
+import { isPaymentMethodEnabled } from '@/lib/payment-methods';
+
+// TODO (pending client decision): COD approval workflow and RTO/refund rules are not finalized.
+// Defaults strictly to false (online only). Server enforces PAYMENT_METHODS independently.
+const COD_ENABLED = isPaymentMethodEnabled('cod', process.env.NEXT_PUBLIC_PAYMENT_METHODS);
 
 interface SavedAddress {
   id: string;
@@ -242,6 +251,10 @@ export default function CheckoutPage() {
     setErrorMessage('');
 
     try {
+      if (formData.paymentMethod === 'online') {
+        resolvePublicRazorpayKeyId();
+      }
+
       const idempotencyKey = `drria_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
 
       // 1. Create order on server (recalculating all prices strictly by slug)
@@ -329,16 +342,22 @@ export default function CheckoutPage() {
             );
           }
         },
-        onFailure: (rzpErr: any) => {
+        onFailure: (rzpErr: unknown) => {
           setIsProcessing(false);
-          setErrorMessage(
-            rzpErr.message || 'Payment was cancelled or unsuccessful. You can also order via WhatsApp below.'
-          );
+          const message =
+            rzpErr instanceof Error && rzpErr.message
+              ? rzpErr.message
+              : 'Payment was cancelled or unsuccessful. You can also order via WhatsApp below.';
+          setErrorMessage(message);
         },
       });
-    } catch (err: any) {
+    } catch (err: unknown) {
       setIsProcessing(false);
-      setErrorMessage(err.message || 'An error occurred while creating your order.');
+      const message =
+        err instanceof Error && err.message
+          ? err.message
+          : RAZORPAY_UNAVAILABLE_MESSAGE;
+      setErrorMessage(message);
     }
   };
 
@@ -754,24 +773,26 @@ export default function CheckoutPage() {
                     </div>
                   </label>
 
-                  <label className="flex items-center gap-3 p-4 rounded-xl border border-[#E8E0D5] cursor-pointer hover:bg-[#FDFBF7] has-checked:border-[#5C3D1E] has-checked:bg-[#FAF5EA]">
-                    <input
-                      type="radio"
-                      name="paymentMethod"
-                      value="cod"
-                      checked={formData.paymentMethod === 'cod'}
-                      onChange={handleInputChange}
-                      className="text-[#5C3D1E] focus:ring-[#5C3D1E]"
-                    />
-                    <div className="flex-1">
-                      <span className="block text-sm font-bold text-[#1A1A1A]">
-                        Cash on Delivery (COD)
-                      </span>
-                      <span className="block text-xs text-[#6B6B6B]">
-                        Pay cash directly to the express courier when your package arrives.
-                      </span>
-                    </div>
-                  </label>
+                  {COD_ENABLED && (
+                    <label className="flex items-center gap-3 p-4 rounded-xl border border-[#E8E0D5] cursor-pointer hover:bg-[#FDFBF7] has-checked:border-[#5C3D1E] has-checked:bg-[#FAF5EA]">
+                      <input
+                        type="radio"
+                        name="paymentMethod"
+                        value="cod"
+                        checked={formData.paymentMethod === 'cod'}
+                        onChange={handleInputChange}
+                        className="text-[#5C3D1E] focus:ring-[#5C3D1E]"
+                      />
+                      <div className="flex-1">
+                        <span className="block text-sm font-bold text-[#1A1A1A]">
+                          Cash on Delivery (COD)
+                        </span>
+                        <span className="block text-xs text-[#6B6B6B]">
+                          Pay cash directly to the express courier when your package arrives.
+                        </span>
+                      </div>
+                    </label>
+                  )}
                 </div>
               </div>
 

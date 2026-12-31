@@ -60,38 +60,35 @@ export default function HeroSection() {
 
           {/* Hero Image — Sole priority loaded image per performance targets */}
           <div className="lg:col-span-5 relative">
-            <div className="relative mx-auto max-w-md lg:max-w-none aspect-square rounded-3xl overflow-hidden shadow-2xl border-4 border-white/80 bg-[#FBF6EE]">
+            <div className="relative mx-auto max-w-sm sm:max-w-md lg:max-w-[460px] aspect-[1290/1602] rounded-3xl overflow-hidden shadow-2xl border-4 border-white/80 bg-[#FBF6EE]">
               <picture className="block w-full h-full">
                 <source
                   type="image/avif"
                   srcSet="/images/dr-rias-collection-hero-480.avif 480w, /images/dr-rias-collection-hero-768.avif 768w, /images/dr-rias-collection-hero-1200.avif 1200w"
-                  sizes="(max-width: 768px) 100vw, 50vw"
+                  sizes="(max-width: 640px) 92vw, (max-width: 1024px) 448px, 460px"
                 />
                 <source
                   type="image/webp"
                   srcSet="/images/dr-rias-collection-hero-480.webp 480w, /images/dr-rias-collection-hero-768.webp 768w, /images/dr-rias-collection-hero-1200.webp 1200w"
-                  sizes="(max-width: 768px) 100vw, 50vw"
+                  sizes="(max-width: 640px) 92vw, (max-width: 1024px) 448px, 460px"
                 />
                 <img
                   src="/images/dr-rias-collection-hero-768.webp"
-                  alt="Dr Ria's Skin & Hair Care Collection — Complete product line on marble pedestal"
+                  alt="Dr Ria's Honest Luxury Skincare Collection displayed on marble pedestals beside a brass vase"
                   width={768}
-                  height={768}
+                  height={954}
                   fetchPriority="high"
                   loading="eager"
                   decoding="async"
+                  style={{
+                    backgroundImage:
+                      'url("data:image/webp;base64,UklGRuAAAABXRUJQVlA4INQAAAAwBQCdASoUABkAPtFWpE2oJCMiMBgIAQAaCWIAuwGMElWQqgSbchyhlYT4dYCLlVkgAAD+1Q9/pWvLeqN4P+b89SzNFf74v6rxP4sOTxFnZVPbpix3lAZuyMMm+cj/IAx/VCGb6LAUKx6EqPXe6krGRTY3Z32rcUdlOfkSp1vLQhInukXGCjEsuU2u/CD6Gbbcbd2I9Y7qSunC8P6zug67Z47PlqJncwKph46+0BLDgRYX9xE41O+nMY8sY21dOw2t1Dw4VlrmN8Ne4RopNylMUiAAAA==")',
+                    backgroundSize: 'cover',
+                    backgroundPosition: 'center',
+                  }}
                   className="w-full h-full object-cover object-center"
                 />
               </picture>
-            </div>
-            {/* Soft decorative badge */}
-            <div className="absolute -bottom-4 -left-4 sm:bottom-4 sm:-left-6 bg-white/95 backdrop-blur-md p-4 rounded-2xl shadow-lg border border-[#E8E0D5] max-w-[200px]">
-              <span className="block text-[11px] font-bold uppercase tracking-wider text-[#7A532B]">
-                The Full Collection
-              </span>
-              <span className="block text-xs font-medium text-[#1A1A1A] mt-0.5">
-                Skin &amp; Hair Care formulated for daily care.
-              </span>
             </div>
           </div>
         </div>

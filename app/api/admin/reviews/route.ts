@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAdminApi } from '@/lib/admin-auth';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { sanitizePostgrestSearch } from '@/lib/admin-search';
 
 export async function GET(request: NextRequest) {
   const authCheck = await requireAdminApi(request);
@@ -15,7 +16,7 @@ export async function GET(request: NextRequest) {
     const { searchParams } = new URL(request.url);
     const status = searchParams.get('status') || 'all';
     const productId = searchParams.get('product_id');
-    const search = searchParams.get('search')?.trim();
+    const search = sanitizePostgrestSearch(searchParams.get('search'));
     const limit = Math.min(Math.max(parseInt(searchParams.get('limit') || '20', 10), 1), 100);
     const offset = Math.max(parseInt(searchParams.get('offset') || '0', 10), 0);
 

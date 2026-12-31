@@ -100,11 +100,14 @@ export function isSupabaseConfigured(): boolean {
  * Safe for static builds and server components.
  */
 function getPublicSupabase() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://xhjkczndewkocqwsebry.supabase.co';
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key =
     process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
-    'sb_publishable_NL2dn8xfvLegDdqugr_kWQ_vomnUcBT';
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+
+  if (!url || !key) {
+    throw new ProductQueryError('Supabase public client environment variables are missing.');
+  }
 
   return createClient(url, key, {
     auth: { persistSession: false },
@@ -218,9 +221,9 @@ export function mapDbProductToStorefront(
     complianceNote:
       db.caution ||
       'Individual results may vary. For external use only. Do a patch test before first use.',
-    manufacturerDetails: db.manufacturer_details || 'Trassally International Pvt. Ltd.',
-    marketedBy: db.marketed_by || "Dr Ria's, 93-c Shastri Nagar, Jammu 180004",
-    mfgLicNo: db.mfg_lic_no || undefined,
+    manufacturerDetails: db.manufacturer_details?.trim() || '',
+    marketedBy: db.marketed_by?.trim() || '',
+    mfgLicNo: db.mfg_lic_no?.trim() || undefined,
     badges,
     description: db.description || '',
     inStock,
@@ -228,7 +231,10 @@ export function mapDbProductToStorefront(
     hsnCode: db.hsn_code || '330499',
     taxRate: Number(db.tax_rate ?? 18),
     isActive: Boolean(db.is_active),
-    rating: db.rating != null ? Number(db.rating) : 5.0,
+    rating:
+      db.rating != null && Number(db.reviews_count ?? 0) > 0
+        ? Number(db.rating)
+        : undefined,
     reviewsCount: Number(db.reviews_count ?? 0),
   };
 }
@@ -290,8 +296,13 @@ export async function getAllProducts(options?: {
   }
 
   // Supabase environment variables are absent (local dev without .env / mock mode)
+  const UNPUBLISHED_SLUGS = new Set(['gel-moisturizer']);
   return staticProducts
-    .filter((p) => (options?.includeUnpublished ? true : p.slug !== 'hair-growth-oil'))
+    .filter((p) =>
+      options?.includeUnpublished
+        ? true
+        : p.isActive !== false && !UNPUBLISHED_SLUGS.has(p.slug)
+    )
     .map((p) => {
       const price = p.price;
       const mrp = p.mrp != null ? p.mrp : price;
@@ -301,13 +312,14 @@ export async function getAllProducts(options?: {
           : mrp > price
           ? Math.round(((mrp - price) / mrp) * 100)
           : 0;
+      const isActive = p.isActive !== false && !UNPUBLISHED_SLUGS.has(p.slug);
 
       return {
         ...p,
         mrp,
         discountPercentage,
-        isActive: p.slug !== 'hair-growth-oil',
-        inStock: p.slug !== 'hair-growth-oil',
+        isActive,
+        inStock: isActive && p.inStock !== false,
       };
     });
 }

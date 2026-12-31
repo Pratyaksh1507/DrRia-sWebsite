@@ -27,16 +27,22 @@ export default function ReviewSummaryCard({
           </span>
           <div className="flex items-baseline justify-center md:justify-start gap-2">
             <span className="font-serif text-5xl sm:text-6xl font-bold text-[#1A1A1A]">
-              {averageRating.toFixed(1)}
+              {totalReviews > 0 ? averageRating.toFixed(1) : '—'}
             </span>
             <span className="text-sm sm:text-base text-[#6B6B6B] font-medium">/ 5.0</span>
           </div>
 
-          <StarRatingDisplay rating={averageRating} size="lg" />
+          <StarRatingDisplay rating={totalReviews > 0 ? averageRating : 0} size="lg" />
 
           <p className="text-xs text-[#6B6B6B]">
-            Based on <span className="font-semibold text-[#1A1A1A]">{totalReviews}</span> verified
-            customer reviews
+            {totalReviews > 0 ? (
+              <>
+                Based on <span className="font-semibold text-[#1A1A1A]">{totalReviews}</span>{' '}
+                customer {totalReviews === 1 ? 'review' : 'reviews'}
+              </>
+            ) : (
+              'No customer reviews yet'
+            )}
           </p>
 
           <div className="pt-2">

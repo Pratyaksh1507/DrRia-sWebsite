@@ -17,7 +17,7 @@ interface ProductReviewsSectionProps {
 export default function ProductReviewsSection({
   productSlug,
   productName,
-  initialRating = 5.0,
+  initialRating = 0,
   initialReviewsCount = 0,
 }: ProductReviewsSectionProps) {
   const [reviews, setReviews] = useState<ProductReview[]>([]);
@@ -105,23 +105,45 @@ export default function ProductReviewsSection({
   };
 
   const handleReviewSubmitted = (newReview: ProductReview) => {
-    // If approved immediately, insert at top
-    if (newReview.status === 'approved') {
+    if (newReview.status !== 'approved') {
+      return;
+    }
+
+    const existingIndex = reviews.findIndex((r) => r.id === newReview.id);
+    if (existingIndex === -1) {
       setReviews((prev) => [newReview, ...prev]);
-      setTotal((prev) => prev + 1);
-      setSummary((prev) => {
-        const nextDist = { ...prev.distribution };
+      setTotal((t) => t + 1);
+      setSummary((s) => {
+        const nextDist = { ...s.distribution };
         const r = newReview.rating as keyof typeof nextDist;
         if (nextDist[r] !== undefined) nextDist[r] += 1;
-        const newTotal = prev.totalReviews + 1;
-        const newSum = prev.averageRating * prev.totalReviews + newReview.rating;
+        const newTotal = s.totalReviews + 1;
+        const newSum = s.averageRating * s.totalReviews + newReview.rating;
         return {
           totalReviews: newTotal,
           averageRating: parseFloat((newSum / newTotal).toFixed(2)),
           distribution: nextDist,
         };
       });
+      return;
     }
+
+    const previousReview = reviews[existingIndex];
+    setReviews((prev) => prev.map((r) => (r.id === newReview.id ? newReview : r)));
+    setSummary((s) => {
+      const nextDist = { ...s.distribution };
+      const oldStar = previousReview.rating as keyof typeof nextDist;
+      const newStar = newReview.rating as keyof typeof nextDist;
+      if (nextDist[oldStar] !== undefined && nextDist[oldStar] > 0) nextDist[oldStar] -= 1;
+      if (nextDist[newStar] !== undefined) nextDist[newStar] += 1;
+      const newSum = s.averageRating * s.totalReviews - previousReview.rating + newReview.rating;
+      return {
+        totalReviews: s.totalReviews,
+        averageRating:
+          s.totalReviews > 0 ? parseFloat((newSum / s.totalReviews).toFixed(2)) : 0,
+        distribution: nextDist,
+      };
+    });
   };
 
   const hasMore = reviews.length < total;

@@ -1,7 +1,11 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { formatPaiseINR } from '@/lib/money';
+import { maskPhoneNumber } from '@/lib/admin-part-a';
+import { describeOrderStatusesForCustomer, type ApprovalStatus, type FulfilmentStatus, type LegacyOrderStatus, type PaymentStatus } from '@/lib/order-status';
 
 export interface OrderItem {
   id?: string;
@@ -9,18 +13,24 @@ export interface OrderItem {
   product_name: string;
   unit_price: number;
   quantity: number;
-  tax_rate?: number;
-  taxable_amount?: number;
-  tax_amount?: number;
+  hsn_code?: string | null;
 }
 
 export interface AdminOrder {
   id: string;
+  order_number?: string | null;
   user_id: string | null;
-  status: 'pending' | 'paid' | 'processing' | 'shipped' | 'delivered' | 'cancelled';
+  status: LegacyOrderStatus;
+  payment_status: PaymentStatus;
+  approval_status: ApprovalStatus;
+  fulfilment_status: FulfilmentStatus;
+  rejection_reason?: string | null;
   subtotal: number;
   shipping: number;
   total: number;
+  subtotal_paise: number;
+  shipping_paise: number;
+  total_paise: number;
   address_snapshot: {
     name?: string;
     phone?: string;
@@ -32,7 +42,6 @@ export interface AdminOrder {
   } | null;
   razorpay_order_id?: string | null;
   razorpay_payment_id?: string | null;
-  idempotency_key?: string | null;
   courier_name?: string | null;
   awb_number?: string | null;
   tracking_url?: string | null;
@@ -46,7 +55,8 @@ export interface AdminOrder {
 
 export interface OrderMetrics {
   totalOrders: number;
-  totalRevenue: number;
+  totalRevenuePaise: number;
+  awaitingApproval: number;
   pendingFulfillment: number;
   pendingPayment: number;
   inTransit: number;
@@ -56,456 +66,275 @@ export interface OrderMetrics {
 interface AdminOrdersManagerProps {
   initialOrders: AdminOrder[];
   initialMetrics: OrderMetrics;
+  initialSearch?: string;
+  initialError?: string | null;
 }
 
-const COURIER_PRESETS = [
-  'Delhivery',
-  'Blue Dart',
-  'Shiprocket',
-  'DTDC',
-  'India Post',
-  'Shadowfax',
-  'Ecom Express',
-];
+const COURIER_PRESETS = ['Delhivery', 'Blue Dart', 'Shiprocket', 'DTDC', 'India Post', 'Shadowfax', 'Ecom Express'];
 
 export default function AdminOrdersManager({
   initialOrders,
   initialMetrics,
+  initialSearch = '',
+  initialError = null,
 }: AdminOrdersManagerProps) {
   const router = useRouter();
   const [orders, setOrders] = useState<AdminOrder[]>(initialOrders);
-  const [metrics, setMetrics] = useState<OrderMetrics>(initialMetrics);
-  const [search, setSearch] = useState('');
+  const [metrics] = useState<OrderMetrics>(initialMetrics);
+  const [search, setSearch] = useState(initialSearch);
   const [statusFilter, setStatusFilter] = useState('all');
 
-  // Selected order for Detail & Fulfillment Modal
   const [activeOrder, setActiveOrder] = useState<AdminOrder | null>(null);
-
-  // Form states for fulfillment update
-  const [editStatus, setEditStatus] = useState<AdminOrder['status']>('pending');
+  const [fulfilmentEdit, setFulfilmentEdit] = useState<FulfilmentStatus>('not_started');
   const [courierName, setCourierName] = useState('');
   const [awbNumber, setAwbNumber] = useState('');
   const [trackingUrl, setTrackingUrl] = useState('');
-  const [cancellationReason, setCancellationReason] = useState('');
-
+  const [reasonInput, setReasonInput] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [notice, setNotice] = useState<{ type: 'success' | 'error'; message: string } | null>(
-    null
-  );
-
-  const showNotice = (type: 'success' | 'error', message: string) => {
-    setNotice({ type, message });
-    setTimeout(() => setNotice(null), 6000);
-  };
+  const [notice, setNotice] = useState<{
+    type: 'success' | 'error';
+    message: string;
+    mfaRequired?: boolean;
+  } | null>(initialError ? { type: 'error', message: initialError } : null);
 
   const openOrderModal = (order: AdminOrder) => {
     setActiveOrder(order);
-    setEditStatus(order.status);
+    setFulfilmentEdit(order.fulfilment_status);
     setCourierName(order.courier_name || '');
     setAwbNumber(order.awb_number || '');
     setTrackingUrl(order.tracking_url || '');
-    setCancellationReason(order.cancellation_reason || '');
+    setReasonInput(order.rejection_reason || order.cancellation_reason || '');
+    setNotice(null);
   };
 
-  const closeOrderModal = () => {
-    setActiveOrder(null);
-  };
-
-  // Helper to suggest tracking URL based on courier and AWB
-  const handleAwbChange = (awb: string) => {
-    setAwbNumber(awb);
-    if (!trackingUrl && awb.trim()) {
-      if (courierName === 'Delhivery') {
-        setTrackingUrl(`https://www.delhivery.com/track/package/${awb.trim()}`);
-      } else if (courierName === 'Blue Dart') {
-        setTrackingUrl(`https://www.bluedart.com/tracking?trackNumber=${awb.trim()}`);
-      } else if (courierName === 'India Post') {
-        setTrackingUrl(`https://www.indiapost.gov.in/_layouts/15/dpt.cept.tracking/trackconsignment.aspx`);
-      }
-    }
-  };
-
-  const handleUpdateOrder = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const applyOrderPatch = async (payload: Record<string, unknown>, successMsg: string) => {
     if (!activeOrder) return;
-
     setIsSubmitting(true);
+    setNotice(null);
     try {
       const res = await fetch(`/api/admin/orders/${activeOrder.id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          status: editStatus,
-          courier_name: courierName.trim() || null,
-          awb_number: awbNumber.trim() || null,
-          tracking_url: trackingUrl.trim() || null,
-          cancellation_reason:
-            editStatus === 'cancelled' ? cancellationReason.trim() || null : null,
-        }),
+        body: JSON.stringify(payload),
       });
-
       const data = await res.json();
-
       if (!res.ok) {
-        if (data.code === 'mfa_step_up_required') {
-          showNotice(
-            'error',
-            'Recent MFA step-up required (valid for 10 minutes). Please verify your TOTP code.'
-          );
-          setTimeout(() => {
-            router.push(`/admin/mfa/challenge?next=/admin/orders`);
-          }, 1500);
-          return;
-        }
-        throw new Error(data.error || 'Failed to update order');
-      }
-
-      // Update local state
-      const updated = data.order;
-      setOrders((prev) =>
-        prev.map((o) => (o.id === updated.id ? { ...o, ...updated } : o))
-      );
-
-      // Re-fetch metrics if status changed
-      if (activeOrder.status !== updated.status) {
-        setMetrics((prev) => {
-          const next = { ...prev };
-          if (activeOrder.status === 'paid' && updated.status === 'processing') {
-            // remains in pendingFulfillment
-          } else if (
-            ['paid', 'processing'].includes(activeOrder.status) &&
-            updated.status === 'shipped'
-          ) {
-            next.pendingFulfillment = Math.max(0, next.pendingFulfillment - 1);
-            next.inTransit += 1;
-          } else if (activeOrder.status === 'shipped' && updated.status === 'delivered') {
-            next.inTransit = Math.max(0, next.inTransit - 1);
-            next.delivered += 1;
-          } else if (updated.status === 'cancelled') {
-            if (['paid', 'processing'].includes(activeOrder.status)) {
-              next.pendingFulfillment = Math.max(0, next.pendingFulfillment - 1);
-            }
-          }
-          return next;
+        setNotice({
+          type: 'error',
+          message: data.error || 'Unable to update order.',
+          mfaRequired: data.code === 'mfa_step_up_required',
         });
+        return;
       }
 
-      showNotice('success', `Order #${activeOrder.id} updated successfully.`);
-      closeOrderModal();
-    } catch (err: unknown) {
-      showNotice(
-        'error',
-        err instanceof Error ? err.message : 'An error occurred while saving the order.'
-      );
+      const updated = data.order;
+      const merged: AdminOrder = { ...activeOrder, ...updated };
+      setOrders((prev) => prev.map((o) => (o.id === merged.id ? merged : o)));
+      setActiveOrder(merged);
+      setFulfilmentEdit(merged.fulfilment_status);
+      setNotice({ type: 'success', message: successMsg });
+      router.refresh();
+    } catch {
+      setNotice({ type: 'error', message: 'Network error while updating order.' });
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  const getStatusBadgeClass = (status: AdminOrder['status']) => {
-    switch (status) {
-      case 'paid':
-        return 'bg-[#EDF6EE] text-[#3A7D44] border-[#C5E5C9]';
-      case 'processing':
-        return 'bg-[#F0F4FF] text-[#3B82F6] border-[#BFDBFE]';
-      case 'shipped':
-        return 'bg-[#EBF3F8] text-[#244E6E] border-[#C5DCEB]';
-      case 'delivered':
-        return 'bg-[#EAF5EC] text-[#2D6A4F] border-[#B7E4C7]';
-      case 'cancelled':
-        return 'bg-red-50 text-red-700 border-red-200';
-      case 'pending':
-      default:
-        return 'bg-[#FAF5EA] text-[#7A532B] border-[#E8E0D5]';
-    }
-  };
-
-  const filteredOrders = orders.filter((order) => {
-    const matchesStatus =
-      statusFilter === 'all'
-        ? true
-        : statusFilter === 'to_ship'
-        ? ['paid', 'processing'].includes(order.status)
-        : order.status === statusFilter;
-
+  const filteredOrders = useMemo(() => {
     const term = search.toLowerCase().trim();
-    if (!term) return matchesStatus;
+    return orders.filter((order) => {
+      const matchesFilter =
+        statusFilter === 'all'
+          ? true
+          : statusFilter === 'awaiting_approval'
+          ? order.payment_status === 'paid' && order.approval_status === 'pending' && order.fulfilment_status !== 'cancelled'
+          : statusFilter === 'to_ship'
+          ? ['processing', 'packed'].includes(order.fulfilment_status)
+          : statusFilter === 'pending_payment'
+          ? order.payment_status === 'pending' && order.fulfilment_status !== 'cancelled'
+          : order.fulfilment_status === statusFilter;
 
-    const addr = order.address_snapshot || {};
-    const matchesSearch =
-      order.id.toLowerCase().includes(term) ||
-      (addr.name && addr.name.toLowerCase().includes(term)) ||
-      (addr.phone && addr.phone.includes(term)) ||
-      (addr.city && addr.city.toLowerCase().includes(term)) ||
-      (order.awb_number && order.awb_number.toLowerCase().includes(term));
+      if (!matchesFilter) return false;
+      if (!term) return true;
 
-    return matchesStatus && matchesSearch;
-  });
+      const addr = order.address_snapshot || {};
+      return (
+        order.id.toLowerCase().includes(term) ||
+        (order.order_number?.toLowerCase().includes(term) ?? false) ||
+        (addr.name?.toLowerCase().includes(term) ?? false) ||
+        (addr.city?.toLowerCase().includes(term) ?? false) ||
+        (order.awb_number?.toLowerCase().includes(term) ?? false)
+      );
+    });
+  }, [orders, search, statusFilter]);
+
+  const filteredTotalPaise = filteredOrders.reduce((s, o) => s + (o.total_paise || 0), 0);
 
   return (
     <div className="space-y-6">
-      {/* Page Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 border-b border-[#E8E0D5] pb-3 print:hidden">
         <div>
-          <h1 className="font-serif text-2xl sm:text-3xl font-bold text-[#3E2914]">
-            Order Management & Fulfillment
-          </h1>
-          <p className="text-xs sm:text-sm text-[#6B6B6B] mt-0.5">
-            Track customer orders, manage packing status, and assign AWB shipping labels.
+          <h1 className="font-serif text-2xl font-bold text-[#5C3D1E]">Orders</h1>
+          <p className="text-sm text-[#5C3D1E]/70 mt-1">
+            Review paid orders, approve or reject, update shipping, and print packing slips.
           </p>
         </div>
-
         <button
+          type="button"
           onClick={() => router.refresh()}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-white border border-[#E8E0D5] text-[#5C3D1E] hover:bg-[#FAF5EA] transition-colors shadow-2xs self-start sm:self-auto"
+          className="inline-flex items-center px-3.5 py-2 rounded-lg text-xs font-semibold bg-white border border-[#E8E0D5] text-[#5C3D1E] hover:bg-[#FAF4EA] self-start sm:self-auto"
         >
-          <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-          </svg>
-          Refresh Orders
+          Refresh
         </button>
       </div>
 
-      {/* Notification Toast */}
       {notice && (
         <div
-          role="status"
-          className={`p-4 rounded-2xl text-xs sm:text-sm font-medium border flex items-center justify-between gap-3 shadow-2xs ${
+          role="alert"
+          className={`p-3.5 rounded-xl border text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2 print:hidden ${
             notice.type === 'success'
-              ? 'bg-[#EDF6EE] border-[#C5E5C9] text-[#3A7D44]'
-              : 'bg-red-50 border-red-200 text-red-700'
+              ? 'bg-[#3A7D44]/10 border-[#3A7D44]/30 text-[#285730]'
+              : 'bg-red-50 border-red-200 text-red-900'
           }`}
         >
           <span>{notice.message}</span>
-          <button
-            onClick={() => setNotice(null)}
-            className="text-xs font-bold hover:opacity-70 p-1"
-          >
-            &times;
-          </button>
+          {notice.mfaRequired && (
+            <Link href="/admin/mfa/challenge?next=/admin/orders" className="font-semibold underline text-[#5C3D1E] shrink-0">
+              Re-verify MFA
+            </Link>
+          )}
         </div>
       )}
 
-      {/* KPI Metrics Summary Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4">
-        <div className="bg-white p-4 sm:p-5 rounded-2xl border border-[#E8E0D5] shadow-2xs space-y-1">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-[#6B6B6B]">
-            Total Revenue
-          </span>
-          <p className="font-serif text-xl sm:text-2xl font-bold text-[#3E2914]">
-            ₹{metrics.totalRevenue.toLocaleString('en-IN')}
-          </p>
-          <span className="text-[10px] text-[#6B6B6B]">
-            From {metrics.totalOrders} total order{metrics.totalOrders === 1 ? '' : 's'}
-          </span>
+      {/* KPI Strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 print:hidden">
+        <div className="bg-white border border-[#E8E0D5] rounded-xl p-4 shadow-2xs">
+          <p className="text-[10px] font-semibold uppercase tracking-wider text-[#6B6B6B]">Total Orders</p>
+          <p className="text-2xl font-serif font-bold text-[#5C3D1E] mt-1 tabular-nums">{metrics.totalOrders}</p>
         </div>
-
-        <div className="bg-white p-4 sm:p-5 rounded-2xl border border-[#E8E0D5] shadow-2xs space-y-1">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-[#3B82F6]">
-            Needs Fulfillment
-          </span>
-          <p className="font-serif text-xl sm:text-2xl font-bold text-[#3B82F6]">
-            {metrics.pendingFulfillment}
-          </p>
-          <span className="text-[10px] text-[#6B6B6B]">Paid & ready to ship</span>
+        <div className="bg-white border border-[#E8E0D5] rounded-xl p-4 shadow-2xs">
+          <p className="text-[10px] font-semibold uppercase tracking-wider text-[#C9952A]">Awaiting Confirmation</p>
+          <p className="text-2xl font-serif font-bold text-[#5C3D1E] mt-1 tabular-nums">{metrics.awaitingApproval}</p>
         </div>
-
-        <div className="bg-white p-4 sm:p-5 rounded-2xl border border-[#E8E0D5] shadow-2xs space-y-1">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-[#244E6E]">
-            In Transit
-          </span>
-          <p className="font-serif text-xl sm:text-2xl font-bold text-[#244E6E]">
-            {metrics.inTransit}
-          </p>
-          <span className="text-[10px] text-[#6B6B6B]">With courier partner</span>
+        <div className="bg-white border border-[#E8E0D5] rounded-xl p-4 shadow-2xs">
+          <p className="text-[10px] font-semibold uppercase tracking-wider text-[#6B6B6B]">To Pack / Ship</p>
+          <p className="text-2xl font-serif font-bold text-[#5C3D1E] mt-1 tabular-nums">{metrics.pendingFulfillment}</p>
         </div>
-
-        <div className="bg-white p-4 sm:p-5 rounded-2xl border border-[#E8E0D5] shadow-2xs space-y-1">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-[#3A7D44]">
-            Delivered
-          </span>
-          <p className="font-serif text-xl sm:text-2xl font-bold text-[#3A7D44]">
-            {metrics.delivered}
-          </p>
-          <span className="text-[10px] text-[#6B6B6B]">Successfully completed</span>
+        <div className="bg-white border border-[#E8E0D5] rounded-xl p-4 shadow-2xs">
+          <p className="text-[10px] font-semibold uppercase tracking-wider text-[#3A7D44]">Delivered</p>
+          <p className="text-2xl font-serif font-bold text-[#3A7D44] mt-1 tabular-nums">{metrics.delivered}</p>
         </div>
-
-        <div className="bg-white p-4 sm:p-5 rounded-2xl border border-[#E8E0D5] shadow-2xs space-y-1 col-span-2 lg:col-span-1">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-[#7A532B]">
-            Pending / COD
-          </span>
-          <p className="font-serif text-xl sm:text-2xl font-bold text-[#7A532B]">
-            {metrics.pendingPayment}
+        <div className="col-span-2 lg:col-span-1 bg-white border border-[#E8E0D5] rounded-xl p-4 shadow-2xs">
+          <p className="text-[10px] font-semibold uppercase tracking-wider text-[#6B6B6B]">Paid Revenue</p>
+          <p className="text-xl font-serif font-bold text-[#5C3D1E] mt-1 tabular-nums">
+            {metrics.totalOrders === 0 ? 'No orders yet' : formatPaiseINR(metrics.totalRevenuePaise)}
           </p>
-          <span className="text-[10px] text-[#6B6B6B]">Awaiting confirmation</span>
         </div>
       </div>
 
-      {/* Filter and Search Bar */}
-      <div className="bg-white p-4 rounded-2xl border border-[#E8E0D5] shadow-2xs space-y-3">
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-          {/* Status Tabs */}
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 text-xs">
-            {[
-              { id: 'all', label: 'All Orders' },
-              { id: 'to_ship', label: 'To Fulfill' },
-              { id: 'shipped', label: 'In Transit' },
-              { id: 'delivered', label: 'Delivered' },
-              { id: 'pending', label: 'Pending' },
-              { id: 'cancelled', label: 'Cancelled' },
-            ].map((tab) => (
-              <button
-                key={tab.id}
-                onClick={() => setStatusFilter(tab.id)}
-                className={`px-3 py-1.5 rounded-lg font-medium whitespace-nowrap transition-colors ${
-                  statusFilter === tab.id
-                    ? 'bg-[#5C3D1E] text-white shadow-2xs'
-                    : 'bg-[#FAF5EA] text-[#5C3D1E] hover:bg-[#F3EBDD]'
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
-
-          {/* Search Field */}
-          <div className="relative min-w-[240px]">
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search ID, name, phone, AWB..."
-              className="w-full pl-9 pr-3 py-1.5 rounded-xl border border-[#E8E0D5] text-xs bg-[#FBF6EE]/40 focus:outline-none focus:ring-2 focus:ring-[#C9952A]"
-            />
-            <svg
-              className="w-4 h-4 text-[#6B6B6B] absolute left-2.5 top-2"
-              fill="none"
-              viewBox="0 0 24 24"
-              stroke="currentColor"
-            >
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-            </svg>
-          </div>
+      {/* Filters + Reconciled Summary */}
+      <div className="bg-[#FAF4EA] border border-[#E8E0D5] rounded-xl p-4 flex flex-col sm:flex-row gap-3 sm:items-center justify-between print:hidden">
+        <div className="flex flex-col sm:flex-row gap-2.5 flex-1 min-w-0">
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search order ID, name, city, or AWB..."
+            className="flex-1 min-w-0 px-3 py-2 rounded-lg border border-[#D4C5B3] bg-white text-xs focus:outline-none focus:ring-2 focus:ring-[#C9952A]"
+          />
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            aria-label="Filter orders by status"
+            className="px-3 py-2 rounded-lg border border-[#D4C5B3] bg-white text-xs focus:outline-none focus:ring-2 focus:ring-[#C9952A]"
+          >
+            <option value="all">All orders</option>
+            <option value="awaiting_approval">Awaiting confirmation</option>
+            <option value="pending_payment">Awaiting payment</option>
+            <option value="to_ship">To pack / ship</option>
+            <option value="shipped">Shipped</option>
+            <option value="delivered">Delivered</option>
+            <option value="cancelled">Cancelled</option>
+          </select>
         </div>
+        <span className="text-xs text-[#5C3D1E] font-medium tabular-nums shrink-0">
+          Showing {filteredOrders.length} of {orders.length} · {formatPaiseINR(filteredTotalPaise)}
+        </span>
       </div>
 
       {/* Orders Table */}
-      <div className="bg-white rounded-2xl border border-[#E8E0D5] shadow-2xs overflow-hidden">
+      <section className="bg-white border border-[#E8E0D5] rounded-xl overflow-hidden shadow-xs print:hidden">
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-[#FAF5EA] border-b border-[#E8E0D5] text-[#5C3D1E] uppercase text-[10px] tracking-wider font-bold">
+          <table className="w-full text-left text-xs min-w-[780px]">
+            <thead className="bg-[#FDFBF7] border-b border-[#E8E0D5] text-[#5C3D1E] uppercase tracking-wider text-[10px]">
               <tr>
-                <th className="py-3 px-4">Order ID & Date</th>
+                <th className="py-3 px-4">Order</th>
                 <th className="py-3 px-4">Customer</th>
-                <th className="py-3 px-4">Products</th>
-                <th className="py-3 px-4">Amount</th>
-                <th className="py-3 px-4">Status</th>
-                <th className="py-3 px-4">Tracking</th>
+                <th className="py-3 px-4">Payment / Confirm / Fulfil</th>
+                <th className="py-3 px-4">Total</th>
+                <th className="py-3 px-4">Date</th>
                 <th className="py-3 px-4 text-right">Action</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#F3EBDD] text-[#3E2914]">
+            <tbody className="divide-y divide-[#E8E0D5]/60">
               {filteredOrders.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-12 text-center text-sm text-[#6B6B6B]">
-                    No orders match your filter criteria.
+                  <td colSpan={6} className="py-10 px-4 text-center text-[#6B6B6B]">
+                    No orders match your current filter.
                   </td>
                 </tr>
               ) : (
                 filteredOrders.map((order) => {
                   const addr = order.address_snapshot || {};
-                  const itemsCount = (order.items || []).reduce(
-                    (sum, i) => sum + (i.quantity || 1),
-                    0
-                  );
-                  const isCod = !order.razorpay_payment_id;
-
+                  const summary = describeOrderStatusesForCustomer(order);
                   return (
-                    <tr
-                      key={order.id}
-                      className="hover:bg-[#FBF6EE]/60 transition-colors"
-                    >
-                      {/* ID & Date */}
-                      <td className="py-3.5 px-4 font-mono font-bold text-[#5C3D1E]">
-                        #{order.id}
-                        <span className="block font-sans text-[11px] font-normal text-[#6B6B6B] mt-0.5">
-                          {new Date(order.created_at).toLocaleDateString('en-IN', {
-                            day: 'numeric',
-                            month: 'short',
-                            year: 'numeric',
-                          })}
-                        </span>
-                      </td>
-
-                      {/* Customer */}
-                      <td className="py-3.5 px-4">
-                        <span className="font-semibold block truncate max-w-[150px]">
-                          {addr.name || 'Anonymous Guest'}
-                        </span>
-                        <span className="text-[11px] text-[#6B6B6B] block">
-                          {addr.phone || 'No phone'}
-                        </span>
-                        <span className="text-[10px] text-[#6B6B6B]/80 block">
-                          {addr.city ? `${addr.city}, ${addr.pincode || ''}` : ''}
-                        </span>
-                      </td>
-
-                      {/* Products */}
-                      <td className="py-3.5 px-4">
-                        <span className="font-medium text-[#5C3D1E]">
-                          {itemsCount} item{itemsCount === 1 ? '' : 's'}
-                        </span>
-                        <span className="block text-[11px] text-[#6B6B6B] truncate max-w-[160px]">
-                          {(order.items || []).map((i) => i.product_name).join(', ')}
-                        </span>
-                      </td>
-
-                      {/* Amount & Method */}
-                      <td className="py-3.5 px-4">
-                        <span className="font-serif font-bold text-sm block">
-                          ₹{order.total.toLocaleString('en-IN')}
-                        </span>
-                        <span className="text-[10px] uppercase font-semibold text-[#6B6B6B]">
-                          {isCod ? 'Cash on Delivery' : 'Online Prepaid'}
-                        </span>
-                      </td>
-
-                      {/* Status */}
-                      <td className="py-3.5 px-4">
-                        <span
-                          className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider border ${getStatusBadgeClass(
-                            order.status
-                          )}`}
-                        >
-                          {order.status}
-                        </span>
-                      </td>
-
-                      {/* Tracking / AWB */}
-                      <td className="py-3.5 px-4">
-                        {order.awb_number ? (
-                          <div>
-                            <span className="font-mono text-[11px] font-semibold text-[#244E6E] block">
-                              {order.awb_number}
-                            </span>
-                            <span className="text-[10px] text-[#6B6B6B] block">
-                              {order.courier_name || 'Courier'}
-                            </span>
-                          </div>
-                        ) : (
-                          <span className="text-[11px] text-[#6B6B6B]/60 italic">
-                            Unassigned
-                          </span>
+                    <tr key={order.id} className="hover:bg-[#FAF4EA]/40">
+                      <td className="py-3 px-4">
+                        <div className="font-mono font-bold text-[#5C3D1E]">
+                          {order.order_number || order.id}
+                        </div>
+                        {order.order_number && (
+                          <div className="text-[10px] font-mono text-[#6B6B6B]">{order.id}</div>
                         )}
                       </td>
-
-                      {/* Action */}
-                      <td className="py-3.5 px-4 text-right">
+                      <td className="py-3 px-4">
+                        <div className="font-semibold text-[#1A1A1A]">{addr.name || 'Customer'}</div>
+                        <div className="text-[11px] text-[#6B6B6B]">
+                          {addr.city || '—'} · <span className="font-mono">{maskPhoneNumber(addr.phone)}</span>
+                        </div>
+                      </td>
+                      <td className="py-3 px-4 space-y-1">
+                        <div className="font-semibold text-[#1A1A1A]">{summary.headline}</div>
+                        <div className="flex flex-wrap gap-1 text-[10px]">
+                          <span className="px-2 py-0.5 rounded-full bg-[#FAF4EA] border border-[#E8E0D5] text-[#5C3D1E]">
+                            Pay: {order.payment_status}
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full bg-[#FAF4EA] border border-[#E8E0D5] text-[#5C3D1E]">
+                            Confirm: {order.approval_status}
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full bg-[#FAF4EA] border border-[#E8E0D5] text-[#5C3D1E]">
+                            Ship: {order.fulfilment_status}
+                          </span>
+                        </div>
+                      </td>
+                      <td className="py-3 px-4 font-serif font-bold text-[#5C3D1E] text-sm tabular-nums">
+                        {formatPaiseINR(order.total_paise)}
+                      </td>
+                      <td className="py-3 px-4 text-[#6B6B6B] whitespace-nowrap tabular-nums">
+                        {new Date(order.created_at).toLocaleDateString('en-IN', {
+                          day: 'numeric',
+                          month: 'short',
+                          year: 'numeric',
+                        })}
+                      </td>
+                      <td className="py-3 px-4 text-right">
                         <button
+                          type="button"
                           onClick={() => openOrderModal(order)}
-                          className="px-3 py-1.5 rounded-lg bg-[#FAF5EA] text-[#5C3D1E] hover:bg-[#5C3D1E] hover:text-white font-semibold text-xs transition-colors border border-[#E8E0D5]"
+                          className="px-3 py-1.5 rounded-lg bg-[#5C3D1E] text-[#FBF6EE] text-xs font-semibold hover:bg-[#3E2914] min-h-[36px]"
                         >
-                          Fulfill / View
+                          Manage
                         </button>
                       </td>
                     </tr>
@@ -515,202 +344,240 @@ export default function AdminOrdersManager({
             </tbody>
           </table>
         </div>
-      </div>
+      </section>
 
-      {/* Fulfillment & Details Modal */}
+      {/* Order Detail & Approval Modal + Print Packing Slip */}
       {activeOrder && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs">
-          <div className="bg-white rounded-3xl border border-[#E8E0D5] max-w-2xl w-full max-h-[90vh] overflow-y-auto shadow-xl space-y-6 p-6 sm:p-8">
-            {/* Modal Header */}
-            <div className="flex items-center justify-between pb-4 border-b border-[#F3EBDD]">
-              <div>
-                <span className="text-[11px] font-bold uppercase tracking-wider text-[#C9952A]">
-                  Order Fulfillment
-                </span>
-                <h2 className="font-serif text-2xl font-bold text-[#3E2914]">
-                  Order #{activeOrder.id}
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 sm:p-6 overflow-y-auto print:static print:bg-white print:p-0"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Manage order ${activeOrder.id}`}
+        >
+          <div className="bg-[#FBF6EE] border border-[#E8E0D5] rounded-2xl w-full max-w-2xl max-h-[92vh] overflow-y-auto p-5 sm:p-6 shadow-xl space-y-5 print:border-0 print:shadow-none print:max-h-none print:bg-white">
+            <div className="flex items-start justify-between border-b border-[#E8E0D5] pb-3 gap-2">
+              <div className="min-w-0">
+                <h2 className="font-serif text-xl font-bold text-[#5C3D1E]">
+                  {activeOrder.order_number || activeOrder.id}
                 </h2>
-              </div>
-              <button
-                onClick={closeOrderModal}
-                className="w-8 h-8 rounded-full bg-[#FAF5EA] text-[#5C3D1E] hover:bg-[#E8E0D5] flex items-center justify-center text-lg font-bold"
-              >
-                &times;
-              </button>
-            </div>
-
-            {/* Customer & Address Details */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-[#FBF6EE] p-4 rounded-2xl border border-[#E8E0D5]">
-              <div>
-                <span className="text-[11px] font-bold uppercase tracking-wider text-[#6B6B6B] block mb-1">
-                  Customer & Contact
-                </span>
-                <p className="font-semibold text-sm text-[#3E2914]">
-                  {activeOrder.address_snapshot?.name || 'Anonymous Guest'}
-                </p>
                 <p className="text-xs text-[#6B6B6B]">
-                  Phone: {activeOrder.address_snapshot?.phone || 'N/A'}
+                  {describeOrderStatusesForCustomer(activeOrder).headline}
                 </p>
-                <p className="text-xs text-[#6B6B6B]">
-                  Payment: {activeOrder.razorpay_payment_id ? `Razorpay (${activeOrder.razorpay_payment_id})` : 'Cash on Delivery'}
-                </p>
-              </div>
-
-              <div>
-                <span className="text-[11px] font-bold uppercase tracking-wider text-[#6B6B6B] block mb-1">
-                  Delivery Destination
-                </span>
-                <p className="text-xs text-[#3E2914]">
-                  {activeOrder.address_snapshot?.line1}
-                  {activeOrder.address_snapshot?.line2 ? `, ${activeOrder.address_snapshot.line2}` : ''}
-                </p>
-                <p className="text-xs text-[#3E2914]">
-                  {activeOrder.address_snapshot?.city}, {activeOrder.address_snapshot?.state} - {activeOrder.address_snapshot?.pincode}
+                <p className="hidden print:block text-[11px] font-semibold text-amber-800 mt-1">
+                  Packing Slip — Not a GST Tax Invoice
                 </p>
               </div>
-            </div>
-
-            {/* Order Items Table */}
-            <div className="space-y-2">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-[#6B6B6B]">
-                Purchased Formulations ({activeOrder.items?.length || 0})
-              </span>
-              <div className="border border-[#F3EBDD] rounded-xl overflow-hidden divide-y divide-[#F3EBDD] text-xs">
-                {(activeOrder.items || []).map((item, idx) => (
-                  <div key={idx} className="p-3 flex items-center justify-between">
-                    <div>
-                      <span className="font-semibold text-[#3E2914] block">
-                        {item.product_name}
-                      </span>
-                      <span className="text-[11px] text-[#6B6B6B]">
-                        Qty: {item.quantity} &bull; Unit: ₹{item.unit_price}
-                      </span>
-                    </div>
-                    <span className="font-serif font-bold text-[#5C3D1E]">
-                      ₹{(item.unit_price * item.quantity).toLocaleString('en-IN')}
-                    </span>
-                  </div>
-                ))}
-              </div>
-              <div className="flex justify-between items-center text-sm font-bold pt-2 px-1">
-                <span>Total Amount</span>
-                <span className="font-serif text-base text-[#5C3D1E]">
-                  ₹{activeOrder.total.toLocaleString('en-IN')}
-                </span>
+              <div className="flex items-center gap-2 print:hidden shrink-0">
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="px-3 py-1.5 rounded-lg border border-[#E8E0D5] bg-white text-xs font-semibold text-[#5C3D1E] hover:bg-[#FAF4EA]"
+                >
+                  Print Packing Slip
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveOrder(null)}
+                  className="px-2.5 py-1.5 text-xs font-semibold text-[#5C3D1E] hover:underline"
+                >
+                  Close
+                </button>
               </div>
             </div>
 
-            {/* Status & Courier Fulfillment Form */}
-            <form onSubmit={handleUpdateOrder} className="space-y-4 pt-4 border-t border-[#F3EBDD]">
-              <h3 className="font-serif text-lg font-bold text-[#3E2914]">
-                Update Fulfillment & Shipping
-              </h3>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {/* Status Selector */}
-                <div>
-                  <label className="block text-xs font-semibold text-[#5C3D1E] mb-1">
-                    Fulfillment Status
-                  </label>
-                  <select
-                    value={editStatus}
-                    onChange={(e) => setEditStatus(e.target.value as AdminOrder['status'])}
-                    className="w-full px-3 py-2 rounded-xl border border-[#E8E0D5] text-xs bg-white focus:outline-none focus:ring-2 focus:ring-[#C9952A]"
-                  >
-                    <option value="pending">Pending (Awaiting Payment / COD)</option>
-                    <option value="paid">Paid (Payment Received)</option>
-                    <option value="processing">Processing (Packing Order)</option>
-                    <option value="shipped">Shipped (Dispatched with Courier)</option>
-                    <option value="delivered">Delivered (Handed to Customer)</option>
-                    <option value="cancelled">Cancelled (Voided Order)</option>
-                  </select>
+            {/* Shipping & Contact (Full phone shown only in single-order view) */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+              <div className="p-4 rounded-xl bg-white border border-[#E8E0D5] space-y-1">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-[#6B6B6B]">
+                  Delivery Address
                 </div>
+                <p className="font-bold text-[#1A1A1A]">{activeOrder.address_snapshot?.name || 'Customer'}</p>
+                <p>{activeOrder.address_snapshot?.line1}</p>
+                {activeOrder.address_snapshot?.line2 && <p>{activeOrder.address_snapshot.line2}</p>}
+                <p>
+                  {activeOrder.address_snapshot?.city}, {activeOrder.address_snapshot?.state} -{' '}
+                  {activeOrder.address_snapshot?.pincode}
+                </p>
+                {activeOrder.address_snapshot?.phone && (
+                  <p className="font-mono text-[#5C3D1E]">Phone: {activeOrder.address_snapshot.phone}</p>
+                )}
+              </div>
 
-                {/* Courier Selection */}
-                <div>
-                  <label className="block text-xs font-semibold text-[#5C3D1E] mb-1">
-                    Courier Partner
-                  </label>
-                  <div className="flex gap-2">
+              <div className="p-4 rounded-xl bg-white border border-[#E8E0D5] space-y-1.5">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-[#6B6B6B]">
+                  Order Summary
+                </div>
+                <div className="flex justify-between"><span>Subtotal</span><span className="tabular-nums">{formatPaiseINR(activeOrder.subtotal_paise)}</span></div>
+                <div className="flex justify-between"><span>Shipping</span><span className="tabular-nums">{formatPaiseINR(activeOrder.shipping_paise)}</span></div>
+                <div className="flex justify-between font-bold text-[#5C3D1E] pt-1 border-t border-[#E8E0D5]">
+                  <span>Total</span><span className="tabular-nums">{formatPaiseINR(activeOrder.total_paise)}</span>
+                </div>
+                {activeOrder.razorpay_payment_id && (
+                  <p className="text-[10px] font-mono text-[#6B6B6B] pt-1 break-all">
+                    Payment ID: {activeOrder.razorpay_payment_id}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            {/* Line Items */}
+            <div className="rounded-xl bg-white border border-[#E8E0D5] divide-y divide-[#E8E0D5]/60 text-xs">
+              {(activeOrder.items || []).map((item) => (
+                <div key={item.id || item.product_slug} className="p-3.5 flex items-center justify-between gap-2">
+                  <div>
+                    <div className="font-semibold text-[#1A1A1A]">{item.product_name}</div>
+                    <div className="text-[11px] text-[#6B6B6B]">
+                      Qty: {item.quantity} · Unit: ₹{item.unit_price}
+                      {item.hsn_code ? ` · HSN ${item.hsn_code}` : ''}
+                    </div>
+                  </div>
+                  <div className="font-bold text-[#5C3D1E] tabular-nums">
+                    ₹{(item.unit_price * item.quantity).toLocaleString('en-IN')}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Approval & Fulfilment Controls (hidden when printing) */}
+            <div className="space-y-4 print:hidden">
+              {activeOrder.payment_status === 'paid' &&
+                activeOrder.approval_status === 'pending' &&
+                activeOrder.fulfilment_status !== 'cancelled' && (
+                  <div className="p-4 rounded-xl bg-[#FAF4EA] border border-[#C9952A]/40 space-y-3">
+                    <div className="text-xs font-bold text-[#5C3D1E]">
+                      Approval Decision (Paid Order)
+                    </div>
                     <input
                       type="text"
-                      list="courier-list"
+                      value={reasonInput}
+                      onChange={(e) => setReasonInput(e.target.value)}
+                      placeholder="Rejection / cancellation reason (required to reject)"
+                      className="w-full px-3 py-2 rounded-lg border border-[#D4C5B3] bg-white text-xs"
+                    />
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        disabled={isSubmitting}
+                        onClick={() =>
+                          applyOrderPatch(
+                            { approval_status: 'approved', fulfilment_status: 'processing' },
+                            `Order ${activeOrder.id} approved and moved to processing.`
+                          )
+                        }
+                        className="px-4 py-2 rounded-lg bg-[#3A7D44] text-white text-xs font-semibold hover:bg-[#2F6837] disabled:opacity-60"
+                      >
+                        Approve &amp; Process
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isSubmitting || reasonInput.trim().length < 3}
+                        onClick={() =>
+                          applyOrderPatch(
+                            {
+                              approval_status: 'rejected',
+                              fulfilment_status: 'cancelled',
+                              rejection_reason: reasonInput.trim(),
+                              cancellation_reason: reasonInput.trim(),
+                            },
+                            `Order ${activeOrder.id} rejected and cancelled.`
+                          )
+                        }
+                        className="px-4 py-2 rounded-lg bg-red-700 text-white text-xs font-semibold hover:bg-red-800 disabled:opacity-50"
+                      >
+                        Reject &amp; Cancel
+                      </button>
+                    </div>
+                    <p className="text-[11px] text-[#6B6B6B]">
+                      Automated Razorpay refunds are coming in Phase 3B.
+                    </p>
+                  </div>
+                )}
+
+              <div className="p-4 rounded-xl bg-white border border-[#E8E0D5] space-y-3">
+                <div className="text-xs font-bold text-[#5C3D1E]">Fulfilment &amp; Tracking</div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-[#5C3D1E] mb-1">
+                      Fulfilment Status
+                    </label>
+                    <select
+                      value={fulfilmentEdit}
+                      onChange={(e) => setFulfilmentEdit(e.target.value as FulfilmentStatus)}
+                      className="w-full px-3 py-2 rounded-lg border border-[#D4C5B3] bg-white text-xs"
+                    >
+                      <option value="not_started">Not started</option>
+                      <option value="processing">Processing</option>
+                      <option value="packed">Packed</option>
+                      <option value="shipped">Shipped</option>
+                      <option value="delivered">Delivered</option>
+                      <option value="cancelled">Cancelled</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-[#5C3D1E] mb-1">
+                      Courier
+                    </label>
+                    <input
+                      list="courier-presets"
                       value={courierName}
                       onChange={(e) => setCourierName(e.target.value)}
-                      placeholder="e.g. Delhivery, Blue Dart"
-                      className="w-full px-3 py-2 rounded-xl border border-[#E8E0D5] text-xs bg-white focus:outline-none focus:ring-2 focus:ring-[#C9952A]"
+                      placeholder="Delhivery / Blue Dart..."
+                      className="w-full px-3 py-2 rounded-lg border border-[#D4C5B3] bg-white text-xs"
                     />
-                    <datalist id="courier-list">
+                    <datalist id="courier-presets">
                       {COURIER_PRESETS.map((c) => (
                         <option key={c} value={c} />
                       ))}
                     </datalist>
                   </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-[#5C3D1E] mb-1">
+                      AWB / Tracking Number
+                    </label>
+                    <input
+                      value={awbNumber}
+                      onChange={(e) => setAwbNumber(e.target.value)}
+                      placeholder="AWB number"
+                      className="w-full px-3 py-2 rounded-lg border border-[#D4C5B3] bg-white text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-[#5C3D1E] mb-1">
+                      Tracking URL (https://)
+                    </label>
+                    <input
+                      value={trackingUrl}
+                      onChange={(e) => setTrackingUrl(e.target.value)}
+                      placeholder="https://..."
+                      className="w-full px-3 py-2 rounded-lg border border-[#D4C5B3] bg-white text-xs"
+                    />
+                  </div>
                 </div>
-
-                {/* AWB Number */}
-                <div>
-                  <label className="block text-xs font-semibold text-[#5C3D1E] mb-1">
-                    AWB Tracking Number
-                  </label>
-                  <input
-                    type="text"
-                    value={awbNumber}
-                    onChange={(e) => handleAwbChange(e.target.value)}
-                    placeholder="e.g. 14238719283"
-                    className="w-full px-3 py-2 rounded-xl border border-[#E8E0D5] text-xs bg-white focus:outline-none focus:ring-2 focus:ring-[#C9952A]"
-                  />
-                </div>
-
-                {/* Tracking URL */}
-                <div>
-                  <label className="block text-xs font-semibold text-[#5C3D1E] mb-1">
-                    Tracking URL (Direct Link)
-                  </label>
-                  <input
-                    type="url"
-                    value={trackingUrl}
-                    onChange={(e) => setTrackingUrl(e.target.value)}
-                    placeholder="https://delhivery.com/track/..."
-                    className="w-full px-3 py-2 rounded-xl border border-[#E8E0D5] text-xs bg-white focus:outline-none focus:ring-2 focus:ring-[#C9952A]"
-                  />
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    disabled={isSubmitting}
+                    onClick={() =>
+                      applyOrderPatch(
+                        {
+                          fulfilment_status: fulfilmentEdit,
+                          courier_name: courierName.trim() || null,
+                          awb_number: awbNumber.trim() || null,
+                          tracking_url: trackingUrl.trim() || null,
+                          ...(fulfilmentEdit === 'cancelled' && reasonInput.trim()
+                            ? { cancellation_reason: reasonInput.trim() }
+                            : {}),
+                        },
+                        `Updated fulfilment for ${activeOrder.id}.`
+                      )
+                    }
+                    className="px-4 py-2 rounded-lg bg-[#5C3D1E] text-[#FBF6EE] text-xs font-semibold hover:bg-[#3E2914] disabled:opacity-60"
+                  >
+                    {isSubmitting ? 'Saving...' : 'Save Fulfilment Update'}
+                  </button>
                 </div>
               </div>
-
-              {/* Cancellation Reason if cancelled */}
-              {editStatus === 'cancelled' && (
-                <div>
-                  <label className="block text-xs font-semibold text-red-700 mb-1">
-                    Cancellation Reason (Audited)
-                  </label>
-                  <input
-                    type="text"
-                    value={cancellationReason}
-                    onChange={(e) => setCancellationReason(e.target.value)}
-                    placeholder="e.g. Customer requested cancellation / unreachable address"
-                    className="w-full px-3 py-2 rounded-xl border border-red-200 text-xs bg-red-50/50 focus:outline-none focus:ring-2 focus:ring-red-400"
-                  />
-                </div>
-              )}
-
-              {/* Action Buttons */}
-              <div className="flex items-center justify-end gap-3 pt-3">
-                <button
-                  type="button"
-                  onClick={closeOrderModal}
-                  className="px-4 py-2 rounded-xl border border-[#E8E0D5] text-xs font-semibold text-[#6B6B6B] hover:bg-[#FAF5EA] transition-colors"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSubmitting}
-                  className="px-5 py-2 rounded-xl bg-[#5C3D1E] text-white text-xs font-semibold hover:bg-[#7A532B] transition-colors disabled:opacity-50"
-                >
-                  {isSubmitting ? 'Saving Changes...' : 'Save Fulfillment Details'}
-                </button>
-              </div>
-            </form>
+            </div>
           </div>
         </div>
       )}

@@ -124,3 +124,18 @@ export function checkReviewRateLimit(identifier: string, limit = 5, windowMs = 3
   return true;
 }
 
+/**
+ * Resolves the moderation status for a review insert/upsert.
+ * Admin-rejected reviews remain rejected on user edits so customers cannot
+ * self-restore moderated content by editing wording.
+ */
+export function resolveReviewStatusForUpsert(params: {
+  existingStatus: ReviewStatus | null;
+  isCompliant: boolean;
+}): ReviewStatus {
+  if (params.existingStatus === 'rejected') {
+    return 'rejected';
+  }
+  return params.isCompliant ? 'approved' : 'pending';
+}
+

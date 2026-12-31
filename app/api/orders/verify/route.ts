@@ -5,6 +5,12 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { sendOrderConfirmationEmail } from '@/lib/email';
 import { checkRateLimit } from '@/lib/rate-limit';
 import { decrementProductStock } from '@/lib/inventory';
+import { paiseToWholeRupees, rupeesToPaise } from '@/lib/money';
+import {
+  buildPaidTransitionUpdate,
+  executeAtomicPaidTransition,
+  normalizeOrderState,
+} from '@/lib/order-status';
 import {
   verifyRazorpayPaymentSignature,
   verifyPaymentCapturedAndAmount,
@@ -19,13 +25,14 @@ const verifyPaymentSchema = z.object({
 });
 
 interface OrderItemRow {
+  product_slug?: string;
   product_name: string;
   quantity: number;
   unit_price: number;
+  unit_price_paise?: number | null;
 }
 
 export async function POST(request: Request) {
-  // 1. Rate Limiting per client IP
   const ip = request.headers.get('x-forwarded-for') || 'local';
   if (!checkRateLimit(`order_verify_${ip}`, 15, 60000)) {
     return NextResponse.json(
@@ -47,22 +54,18 @@ export async function POST(request: Request) {
     const { orderId, razorpay_order_id, razorpay_payment_id, razorpay_signature } =
       validation.data;
 
-    // 2. Authenticate the User
     const supabase = await createClient();
     const {
       data: { user },
     } = await supabase.auth.getUser();
 
     if (!user) {
-      return NextResponse.json(
-        { error: 'Unauthorized request.' },
-        { status: 401 }
-      );
+      return NextResponse.json({ error: 'Unauthorized request.' }, { status: 401 });
     }
 
     const adminSupabase = createAdminClient();
 
-    // 3. Confirm razorpay_order_id belongs to the signed-in user's order
+    // Confirm order belongs to the signed-in user
     const { data: order, error: fetchError } = await adminSupabase
       .from('orders')
       .select('*, order_items(*)')
@@ -84,22 +87,26 @@ export async function POST(request: Request) {
       );
     }
 
-    // 4. Secret Key Validation & Production Fail-Closed
+    const orderTotalPaise =
+      typeof order.total_paise === 'number' && order.total_paise > 0
+        ? order.total_paise
+        : rupeesToPaise(Number(order.total || 0));
+
     const isProduction = process.env.NODE_ENV === 'production';
     const rzpSecret = process.env.RAZORPAY_KEY_SECRET;
     const isPlaceholderSecret = !rzpSecret || rzpSecret.includes('placeholder');
 
+    let paymentMethodName: string | null = null;
+
     if (isPlaceholderSecret) {
-      if (isProduction) {
+      if (isProduction || process.env.VERCEL) {
         return NextResponse.json(
           { error: 'Payment gateway configuration is unavailable in production.' },
           { status: 503 }
         );
       }
-      // ONLY allow mock verification in non-production environments
       console.log('[Payment Verification Mock] Gateway secret unset; running in development test mode.');
     } else {
-      // 5. Timing-Safe HMAC Signature Verification
       if (
         !verifyRazorpayPaymentSignature({
           orderId: razorpay_order_id,
@@ -114,7 +121,6 @@ export async function POST(request: Request) {
         );
       }
 
-      // 6. Verify Payment Status, Amount, and Currency via Razorpay API
       const rzpKeyId = getRazorpayKeyId();
       if (!rzpKeyId) {
         return NextResponse.json(
@@ -138,128 +144,123 @@ export async function POST(request: Request) {
       }
 
       const payment = await rzpRes.json();
+      paymentMethodName = typeof payment?.method === 'string' ? payment.method : null;
+
+      // Compare gateway amount directly against authoritative total_paise
       const verification = verifyPaymentCapturedAndAmount({
         payment: {
           status: payment?.status,
           amount: payment?.amount,
           currency: payment?.currency,
         },
+        orderTotalPaise,
         orderTotalRupees: order.total,
       });
 
       if (!verification.valid) {
-        return NextResponse.json(
-          { error: verification.error },
-          { status: 400 }
-        );
+        return NextResponse.json({ error: verification.error }, { status: 400 });
       }
     }
 
-    // 7. ATOMIC PAID TRANSITION:
-    // update orders set status='paid', razorpay_payment_id=$1, updated_at=now() where id=$2 and status='pending' returning id
-    const { data: updatedOrders, error: updateError } = await adminSupabase
-      .from('orders')
-      .update({
-        status: 'paid',
-        razorpay_payment_id,
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', orderId)
-      .eq('status', 'pending')
-      .select('id');
+    const result = await executeAtomicPaidTransition({
+      orderId,
+      razorpayPaymentId: razorpay_payment_id,
+      amountPaise: orderTotalPaise,
+      currency: 'INR',
+      tryMarkOrderPaid: async () => {
+        const payload = buildPaidTransitionUpdate(razorpay_payment_id);
+        const { data: updatedRows, error: updateError } = await adminSupabase
+          .from('orders')
+          .update(payload)
+          .eq('id', orderId)
+          .eq('payment_status', 'pending')
+          .select('id');
 
-    if (updateError) {
-      throw updateError;
-    }
+        if (updateError) {
+          throw updateError;
+        }
+        return { updated: Boolean(updatedRows && updatedRows.length > 0) };
+      },
+      readCurrentOrderState: async () => {
+        const { data: currentOrder, error: readErr } = await adminSupabase
+          .from('orders')
+          .select('status, payment_status, approval_status, fulfilment_status, razorpay_payment_id')
+          .eq('id', orderId)
+          .maybeSingle();
 
-    // 8. Only if a row is returned: clear the cart, decrement stock, and send the confirmation email.
-    if (updatedOrders && updatedOrders.length > 0) {
-      // Clear Server-Side Cart for User
-      await adminSupabase.from('carts').delete().eq('user_id', user.id);
-
-      // Decrement Inventory Stock
-      try {
-        const orderItems = (order.order_items || []) as Array<{ product_slug?: string; quantity?: number }>;
+        if (readErr || !currentOrder) return null;
+        return normalizeOrderState(currentOrder);
+      },
+      recordPaymentLedger: async () => {
+        const { error: payErr } = await adminSupabase
+          .from('payments')
+          .insert({
+            order_id: orderId,
+            gateway: 'razorpay',
+            gateway_payment_id: razorpay_payment_id,
+            gateway_order_id: razorpay_order_id,
+            amount: paiseToWholeRupees(orderTotalPaise),
+            amount_paise: orderTotalPaise,
+            currency: 'INR',
+            status: 'captured',
+            method: paymentMethodName,
+          });
+        if (payErr && payErr.code !== '23505') {
+          throw payErr;
+        }
+      },
+      clearCart: async () => {
+        await adminSupabase.from('carts').delete().eq('user_id', user.id);
+      },
+      decrementStockConditional: async () => {
+        const orderItems = (order.order_items || []) as OrderItemRow[];
         const itemsToDecrement = orderItems
           .filter((i) => i.product_slug && i.quantity)
-          .map((i) => ({ slug: i.product_slug!, quantity: i.quantity! }));
-
-        if (itemsToDecrement.length > 0) {
-          await decrementProductStock(itemsToDecrement);
-        }
-      } catch (stockErr) {
-        console.warn('[Verify Stock Decrement Warning]', stockErr);
-      }
-
-      // Send Order Confirmation Email Asynchronously
-      if (user.email) {
-        try {
-          const address = order.address_snapshot || {
-            line1: 'Address provided at checkout',
-            city: '',
-            state: '',
-            pincode: '',
-          };
-
-          const orderItems = (order.order_items || []) as OrderItemRow[];
-          const items = orderItems.map((i) => ({
+          .map((i) => ({ slug: i.product_slug!, quantity: i.quantity }));
+        if (itemsToDecrement.length === 0) return { shortages: [] };
+        const res = await decrementProductStock(itemsToDecrement);
+        return { shortages: res.shortages };
+      },
+      sendConfirmationEmail: async () => {
+        if (!user.email) return;
+        const address = order.address_snapshot || {
+          line1: 'Address provided at checkout',
+          city: '',
+          state: '',
+          pincode: '',
+        };
+        const orderItems = (order.order_items || []) as OrderItemRow[];
+        await sendOrderConfirmationEmail({
+          toEmail: user.email,
+          customerName: address.name || user.user_metadata?.full_name || 'Customer',
+          orderId,
+          total: paiseToWholeRupees(orderTotalPaise),
+          items: orderItems.map((i) => ({
             name: i.product_name,
             quantity: i.quantity,
-            price: i.unit_price,
-          }));
+            price:
+              typeof i.unit_price_paise === 'number' && i.unit_price_paise > 0
+                ? paiseToWholeRupees(i.unit_price_paise)
+                : i.unit_price,
+          })),
+          address,
+        });
+      },
+      writeAuditLog: async (entry) => {
+        await adminSupabase.from('audit_logs').insert({
+          action: entry.action,
+          entity_type: entry.entityType,
+          entity_id: entry.entityId,
+          new_value: entry.newValue,
+        });
+      },
+    });
 
-          sendOrderConfirmationEmail({
-            toEmail: user.email,
-            customerName: address.name || user.user_metadata?.full_name || 'Customer',
-            orderId,
-            total: order.total,
-            items,
-            address,
-          }).catch((err) => console.error('[Async Email Send Failed]', err));
-        } catch (emailErr) {
-          console.error('[Verify Email Assembly Exception]', emailErr);
-        }
-      }
-
-      return NextResponse.json({
-        success: true,
-        orderId,
-        message: 'Payment verified successfully.',
-      });
-    }
-
-    // 9. If no row is returned, read the order's current status (a read for reporting only):
-    const { data: currentOrder, error: statusReadError } = await adminSupabase
-      .from('orders')
-      .select('status')
-      .eq('id', orderId)
-      .maybeSingle();
-
-    if (statusReadError || !currentOrder) {
+    if (result.outcome === 'not_found') {
       return NextResponse.json({ error: 'Order not found.' }, { status: 404 });
     }
 
-    if (currentOrder.status === 'cancelled') {
-      console.warn(
-        `PAYMENT RECEIVED FOR CANCELLED ORDER ${orderId} ${razorpay_payment_id} needs refund review`
-      );
-
-      // Write durable audit_logs row (no secrets, no card data)
-      try {
-        await adminSupabase.from('audit_logs').insert({
-          action: 'payment_on_cancelled_order',
-          entity_type: 'order',
-          entity_id: orderId,
-          new_value: {
-            payment_id: razorpay_payment_id,
-            amount: order.total,
-            currency: 'INR',
-          },
-        });
-      } catch (auditErr) {
-        console.error('[Audit Log Insert Error]', auditErr);
-      }
-
+    if (result.outcome === 'cancelled_payment_needs_review') {
       return NextResponse.json({
         success: false,
         code: 'ORDER_CANCELLED_PAYMENT_RECEIVED',
@@ -268,18 +269,17 @@ export async function POST(request: Request) {
       });
     }
 
-    // 'paid' (or already moved on to shipped/delivered after being paid): treat as already processed, return 200.
     return NextResponse.json({
       success: true,
       orderId,
-      message: 'Payment already verified.',
+      message:
+        result.outcome === 'already_processed'
+          ? 'Payment already verified.'
+          : 'Payment verified successfully.',
     });
   } catch (error: unknown) {
     console.error('[Payment Verification Error]', error);
     const message = error instanceof Error ? error.message : 'Payment verification failed.';
-    return NextResponse.json(
-      { error: message },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 }

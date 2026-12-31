@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { revalidatePath } from 'next/cache';
 import { requireAdminApi, requireRecentAuth, logAdminAudit } from '@/lib/admin-auth';
 import { createAdminClient } from '@/lib/supabase/admin';
 
@@ -95,6 +96,22 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
       ip,
     });
 
+    // 4. Revalidate cached storefront pages so updated ratings/counts appear immediately
+    try {
+      revalidatePath('/', 'layout');
+      revalidatePath('/shop');
+      if (existingReview.product_id) {
+        const { data: prod } = await adminSupabase
+          .from('products')
+          .select('slug')
+          .eq('id', existingReview.product_id)
+          .maybeSingle<{ slug: string }>();
+        if (prod?.slug) {
+          revalidatePath(`/products/${prod.slug}`);
+        }
+      }
+    } catch {}
+
     return NextResponse.json({
       success: true,
       review: updatedReview,
@@ -156,6 +173,21 @@ export async function DELETE(request: NextRequest, context: RouteContext) {
       newValue: null,
       ip,
     });
+
+    try {
+      revalidatePath('/', 'layout');
+      revalidatePath('/shop');
+      if (existingReview.product_id) {
+        const { data: prod } = await adminSupabase
+          .from('products')
+          .select('slug')
+          .eq('id', existingReview.product_id)
+          .maybeSingle<{ slug: string }>();
+        if (prod?.slug) {
+          revalidatePath(`/products/${prod.slug}`);
+        }
+      }
+    } catch {}
 
     return NextResponse.json({ success: true, message: 'Review deleted successfully.' });
   } catch (err) {

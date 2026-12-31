@@ -5,12 +5,45 @@ import Link from 'next/link';
 
 export default function ThankYouClient() {
   const searchParams = useSearchParams();
-  const orderId = searchParams.get('orderId') || 'DRRIA-849201';
+  const orderId = searchParams.get('orderId')?.trim() || '';
   const method = searchParams.get('method') || 'online';
   const paymentId = searchParams.get('paymentId');
   const status = searchParams.get('status');
 
   const isCancelledPayment = status === 'cancelled_payment';
+
+  if (!orderId) {
+    return (
+      <div className="max-w-2xl mx-auto bg-white p-8 sm:p-12 rounded-3xl border border-[#E8E0D5] shadow-xs text-center space-y-6">
+        <div>
+          <span className="text-xs font-semibold tracking-widest uppercase text-[#C9952A]">
+            Order Status
+          </span>
+          <h1 className="font-serif text-3xl sm:text-4xl font-bold text-[#3E2914] mt-1">
+            No Order Reference Found
+          </h1>
+          <p className="mt-2 text-sm text-[#6B6B6B]">
+            This page did not include an order ID. Visit your account to view your confirmed orders.
+          </p>
+        </div>
+
+        <div className="pt-2 flex flex-col sm:flex-row gap-3 justify-center">
+          <Link
+            href="/account#orders"
+            className="inline-flex items-center justify-center px-6 py-3 rounded-xl bg-[#5C3D1E] text-white text-xs font-semibold hover:bg-[#3E2914] transition-colors"
+          >
+            View Order History
+          </Link>
+          <Link
+            href="/shop"
+            className="inline-flex items-center justify-center px-6 py-3 rounded-xl border border-[#5C3D1E] text-[#5C3D1E] text-xs font-semibold hover:bg-[#F3EBDD] transition-colors"
+          >
+            Continue Shopping
+          </Link>
+        </div>
+      </div>
+    );
+  }
 
   if (isCancelledPayment) {
     return (

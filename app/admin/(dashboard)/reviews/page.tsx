@@ -6,6 +6,8 @@ export const metadata = {
   title: 'Reviews Moderation | Dr Ria Admin',
 };
 
+export const instant = false;
+
 export default async function AdminReviewsPage() {
   await requireAdmin();
 

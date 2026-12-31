@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import dynamic from 'next/dynamic';
@@ -33,36 +33,55 @@ const UserNav = dynamic(() => import('@/components/layout/UserNav'), {
   ),
 });
 
+const emptySubscribe = () => () => { };
+
 export default function Header() {
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [hydrated, setHydrated] = useState(false);
+  const [menuOpenPath, setMenuOpenPath] = useState<string | null>(null);
   const [shouldLoadAuth, setShouldLoadAuth] = useState(false);
   const pathname = usePathname();
+  const hydrated = useSyncExternalStore(
+    emptySubscribe,
+    () => true,
+    () => false
+  );
+  const hasAuthCookie = useSyncExternalStore(
+    emptySubscribe,
+    () =>
+      typeof document !== 'undefined' &&
+      document.cookie.split(';').some((c) => c.trim().startsWith('sb-')),
+    () => false
+  );
+  const mobileMenuOpen = menuOpenPath === pathname;
+  const isAuthRoute =
+    pathname.startsWith('/account') ||
+    pathname.startsWith('/checkout') ||
+    pathname.startsWith('/login');
+  const loadAuthNav = shouldLoadAuth || isAuthRoute || hasAuthCookie;
 
   const openCart = useCartStore((state) => state.openCart);
   const items = useCartStore((state) => state.items);
   const itemCount = items.reduce((sum, item) => sum + item.quantity, 0);
+  const badgeRef = useRef<HTMLSpanElement>(null);
+  const prevItemCountRef = useRef<number>(itemCount);
+
+  useEffect(() => {
+    const prev = prevItemCountRef.current;
+    prevItemCountRef.current = itemCount;
+    if (!hydrated || itemCount <= prev || itemCount <= 0) return;
+    if (
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    ) {
+      return;
+    }
+    badgeRef.current?.animate(
+      [{ transform: 'scale(1)' }, { transform: 'scale(1.22)' }, { transform: 'scale(1)' }],
+      { duration: 220, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' }
+    );
+  }, [itemCount, hydrated]);
 
   useEffect(() => {
     useCartStore.getState().initializeCart();
-    setHydrated(true);
-
-    const isAuthRoute =
-      pathname.startsWith('/account') ||
-      pathname.startsWith('/checkout') ||
-      pathname.startsWith('/login');
-    const hasAuthCookie =
-      typeof document !== 'undefined' &&
-      document.cookie.split(';').some((c) => c.trim().startsWith('sb-'));
-
-    if (isAuthRoute || hasAuthCookie) {
-      setShouldLoadAuth(true);
-    }
-  }, [pathname]);
-
-  // Close mobile menu on route change
-  useEffect(() => {
-    setMobileMenuOpen(false);
   }, [pathname]);
 
   const navLinks = [
@@ -77,10 +96,10 @@ export default function Header() {
   }
 
   return (
-    <header className="sticky top-0 z-40 w-full bg-[#FBF6EE]/95 backdrop-blur-md border-b border-[#E8E0D5] transition-all">
+    <header className="sticky top-0 z-40 w-full bg-[#FBF6EE]/95 backdrop-blur-md border-b border-[#E8E0D5]">
       {/* Top Notification Bar */}
-      <div className="bg-[#5C3D1E] text-[#FBF6EE] px-4 py-1.5 text-xs text-center font-medium tracking-wide">
-        <span>Pure Ingredients &bull; Transparent Formulas &bull; Customer Care: +91-9469088317</span>
+      <div className="bg-[#3E2914] text-[#FBF6EE] px-4 py-1.5 text-[11px] sm:text-xs text-center font-medium tracking-wide">
+        <span className="tabular-nums">Care desk Mon&ndash;Sat, 10 AM &ndash; 7 PM IST &middot; +91-9469088317</span>
       </div>
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
@@ -98,11 +117,10 @@ export default function Header() {
                 <Link
                   key={link.href}
                   href={link.href}
-                  className={`text-sm font-medium tracking-wide transition-colors py-1 border-b-2 ${
-                    isActive
-                      ? 'border-[#5C3D1E] text-[#5C3D1E]'
-                      : 'border-transparent text-[#1A1A1A] hover:text-[#5C3D1E] hover:border-[#C9952A]'
-                  }`}
+                  className={`text-sm font-medium tracking-wide py-1 transition-colors ${isActive
+                    ? 'text-[#3E2914] border-b border-[#3E2914]'
+                    : 'editorial-link text-[#1A1A1A]/85 hover:text-[#3E2914]'
+                    }`}
                 >
                   {link.label}
                 </Link>
@@ -112,22 +130,22 @@ export default function Header() {
 
           {/* Right Action Buttons */}
           <div className="flex items-center space-x-1.5 sm:space-x-3 shrink-0">
-            {/* WhatsApp Support Button (Desktop / Tablet) */}
+            {/* Quiet WhatsApp Support Link (Desktop / Tablet) */}
             <a
               href="https://wa.me/919469088317"
               target="_blank"
               rel="noopener noreferrer"
               aria-label="Chat with Dr Ria's team on WhatsApp"
-              className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium bg-[#EDF6EE] text-[#3A7D44] hover:bg-[#DDF0DF] transition-colors border border-[#C5E5C9]"
+              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-[#5C3D1E] hover:text-[#3E2914] hover:bg-[#F3EBDD]/70 transition-colors"
             >
-              <svg className="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M12.031 6.172c-3.181 0-5.767 2.586-5.768 5.766-.001 1.298.38 2.27 1.019 3.287l-.711 2.598 2.669-.699c.969.586 1.832.898 2.791.898h.001c3.182 0 5.77-2.587 5.77-5.767 0-3.18-2.587-5.766-5.77-5.766zm9.969 5.767c0 5.518-4.482 10-10 10-1.748 0-3.385-.45-4.814-1.239l-5.186 1.358 1.385-5.059c-.87-1.488-1.385-3.218-1.385-5.06 0-5.518 4.482-10 10-10 5.518 0 10 4.482 10 10z"/>
+              <svg className="w-3.5 h-3.5 fill-current text-[#3A7D44]" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M12.031 6.172c-3.181 0-5.767 2.586-5.768 5.766-.001 1.298.38 2.27 1.019 3.287l-.711 2.598 2.669-.699c.969.586 1.832.898 2.791.898h.001c3.182 0 5.77-2.587 5.77-5.767 0-3.18-2.587-5.766-5.77-5.766zm9.969 5.767c0 5.518-4.482 10-10 10-1.748 0-3.385-.45-4.814-1.239l-5.186 1.358 1.385-5.059c-.87-1.488-1.385-3.218-1.385-5.06 0-5.518 4.482-10 10-10 5.518 0 10 4.482 10 10z" />
               </svg>
               <span>WhatsApp</span>
             </a>
 
             {/* User Account / Sign In Nav */}
-            {shouldLoadAuth ? (
+            {loadAuthNav ? (
               <UserNav />
             ) : (
               <Link
@@ -175,9 +193,10 @@ export default function Header() {
               {/* Hide cart badge when count is 0 */}
               {hydrated && itemCount > 0 && (
                 <span
+                  ref={badgeRef}
                   aria-live="polite"
                   aria-atomic="true"
-                  className="absolute top-1 right-1 flex items-center justify-center min-w-[20px] h-5 px-1 rounded-full text-[11px] font-bold bg-[#C9952A] text-white shadow-sm"
+                  className="absolute top-1 right-1 flex items-center justify-center min-w-[20px] h-5 px-1 rounded-full text-[11px] font-bold bg-[#C9952A] text-white shadow-sm tabular-nums"
                 >
                   {itemCount}
                 </span>
@@ -188,7 +207,7 @@ export default function Header() {
             <div className="flex items-center md:hidden">
               <button
                 type="button"
-                onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
+                onClick={() => setMenuOpenPath(mobileMenuOpen ? null : pathname)}
                 className="p-2 rounded-lg text-[#5C3D1E] hover:bg-[#F3EBDD] focus:outline-none focus:ring-2 focus:ring-[#5C3D1E]"
                 aria-expanded={mobileMenuOpen}
                 aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
@@ -210,7 +229,7 @@ export default function Header() {
 
       {/* Mobile Drawer Navigation */}
       {mobileMenuOpen && (
-        <div className="md:hidden border-t border-[#E8E0D5] bg-[#FDFBF7] px-4 pt-3 pb-6 space-y-3 animate-fade-in shadow-lg">
+        <div className="md:hidden border-t border-[#E8E0D5] bg-[#FDFBF7] px-4 pt-3 pb-6 space-y-3 animate-menu-drop shadow-lg">
           <nav className="flex flex-col space-y-2">
             {navLinks.map((link) => (
               <Link

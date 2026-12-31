@@ -1,5 +1,6 @@
 import { notFound, redirect } from 'next/navigation';
 import { cookies } from 'next/headers';
+import { connection } from 'next/server';
 import type { User } from '@supabase/supabase-js';
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
@@ -34,6 +35,7 @@ export {
  * Returns the authenticated admin user or redirects to MFA/login.
  */
 export async function requireAdmin(): Promise<User> {
+  await connection();
   const supabase = await createClient();
   const {
     data: { user },
